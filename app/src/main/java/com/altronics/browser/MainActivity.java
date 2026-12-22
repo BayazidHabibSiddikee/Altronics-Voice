@@ -62,9 +62,18 @@ public class MainActivity extends Activity {
         panel.addView(robotFace,new LinearLayout.LayoutParams(-1,dp(148)));
         reactionLabel=label("Robot face: Idle",14,DIM);
         btn(row(),"Try face (offline)",this::sampleFace);
+        if(!VoiceBuild.ONLINE && "com.altronics.voiceunifiedpreview".equals(getPackageName())){
+            Button relay=btn(row(),"Try continuous voice (local)",()->{
+                if(tts!=null)tts.stop();
+                Intent callPreview=new Intent();
+                callPreview.setClassName(getPackageName(),"com.altronics.liverelay.MainActivity");
+                startActivity(callPreview);
+            });
+            primary(relay);
+        }
         state=label(VoiceBuild.ONLINE
             ?"Private pilot. Activate with a tester code or listen to the local samples."
-            :"Offline face preview. No network or microphone access.",15,MINT);
+            :"Offline preview. Face and sample voices need no connection.",15,MINT);
         sign=btn(row(),"Activate tester",this::signAction);primary(sign);
         LinearLayout accounts=row();refresh=btn(accounts,"Refresh providers",this::refresh);
         models=btn(accounts,"Providers",this::pickModel);
