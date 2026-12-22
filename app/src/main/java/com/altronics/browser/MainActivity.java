@@ -14,7 +14,8 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     static final int BG=0xff101a21,CARD=0xff20323e,INK=0xffeff7f9,DIM=0xffb2c4ce,MINT=0xff65efd0;
-    Button browserTest;
+    Button browserTest,cancelAuth,consent;
+    boolean authRunning;
     ChatSession session; SharedPreferences prefs; ExecutorService worker=Executors.newSingleThreadExecutor();
     TextToSpeech tts; boolean ttsReady,busy,connected,bn,visible,recognizing; int selected;
     TextView state,profile,reply,voiceInfo;EditText input;
@@ -39,14 +40,16 @@ public class MainActivity extends Activity {
         prefs=getSharedPreferences("local",MODE_PRIVATE);session=new ChatSession(prefs);bn=prefs.getBoolean("bn",false);selected=prefs.getInt("persona",2);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);scroll.setFitsSystemWindows(true);
         panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(14),dp(14),dp(14),dp(30));scroll.addView(panel);setContentView(scroll);
-        label("Altronics Voice",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
+        label("Altronics Voice · 0.3.2",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
         state=label("Sign in to check your workspace. You can sample voices before signing in.",15,MINT);
         sign=btn(row(),"Continue with ChatGPT",this::signAction);primary(sign);
         session.progress=message->runOnUiThread(()->{if(!isDestroyed())status(message);});
-        browserTest=btn(row(),"Test browser return",()->work("Opening browser…",()->{
-            session.testReturn(url->runOnUiThread(()->{if(!isDestroyed())open(url);}));
+        browserTest=btn(row(),"Test browser return",()->authWork("Opening browser…",()->{
+            session.testReturn(url->runOnUiThread(()->{if(!isDestroyed())openAuth(url);}));
             return "B2 · Browser return passed. Continue with ChatGPT to check your account.";
         },this::status));
+        cancelAuth=btn(row(),"Cancel browser wait",()->{session.cancel();status("Cancelling browser wait…");});
+        consent=btn(row(),"Retry plan permission",()->login(false,true));
         LinearLayout accounts=row();another=btn(accounts,"Other workspace",()->login(true));btn(accounts,"Manage usage",()->open("https://chatgpt.com/settings/usage"));
         models=btn(row(),"Model",this::pickModel);
         probe=btn(row(),"Test account",()->ask("Say exactly: Altronics is connected.",true));
@@ -72,6 +75,8 @@ public class MainActivity extends Activity {
         for(int i=0;i<6;i++){buttons[i].setBackground(bg(i==selected?person().color:CARD));buttons[i].setTextColor(i==selected?BG:BrowserCore.PERSONAS[i].color);}
         language.setText(bn?"বাংলা  ·  Switch":"English  ·  Switch");language.setEnabled(!busy);
         browserTest.setVisibility(connected?View.GONE:View.VISIBLE);browserTest.setEnabled(!busy);
+        cancelAuth.setVisibility(authRunning&&busy?View.VISIBLE:View.GONE);
+        consent.setVisibility(!connected&&prefs.contains("client")?View.VISIBLE:View.GONE);consent.setEnabled(!busy);
         sign.setText(connected?"Sign out":"Continue with ChatGPT");sign.setEnabled(!busy);another.setVisibility(!connected&&prefs.contains("client")?View.VISIBLE:View.GONE);another.setEnabled(!busy);
         models.setVisibility(connected?View.VISIBLE:View.GONE);models.setEnabled(!busy);
         if(connected&&!busy)models.setText("Using ChatGPT plan · "+session.modelName());
@@ -80,22 +85,35 @@ public class MainActivity extends Activity {
         again.setEnabled(!last.isEmpty());talk.setText(busy?"Please wait…":"Talk to "+person().name);
     }
     void open(String u){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE));}catch(Exception e){session.cancel();status("No browser available.");}}
+    void openAuth(String u){
+        try{Intent browser=new Intent(Intent.ACTION_VIEW,Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(Intent.createChooser(browser,"Choose browser for ChatGPT"));
+        }catch(Exception e){session.cancel();status("No browser available.");}
+    }
+    void stopAuth(){if(authRunning){authRunning=false;stopService(new Intent(this,AuthKeepAlive.class));}}
+    void authWork(String label,Task task,java.util.function.Consumer<String> done){
+        if(busy)return;
+        try{startForegroundService(new Intent(this,AuthKeepAlive.class));authRunning=true;}
+        catch(Exception e){status("Cannot keep browser sign-in active. Retry while Altronics is visible.");return;}
+        work(label,task,done);
+    }
     interface Task{String run()throws Exception;}
     void work(String label,Task task,java.util.function.Consumer<String> done){
         if(busy)return;busy=true;update();status(label);
         worker.execute(()->{
-            try{session.phase="";String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;done.accept(out);update();});}
+            try{session.phase="";String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;stopAuth();done.accept(out);update();});}
             catch(Exception e){String msg=session.phase+(e instanceof ChatSession.Failure?e.getMessage():"Connection or verification failed ("+e.getClass().getSimpleName()+"). Retry or sign in again.");
-                runOnUiThread(()->{if(!isDestroyed()){busy=false;status(msg);update();}});}
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;stopAuth();status(msg);update();}});}
         });
     }
     void signAction(){
         if(!connected){login(false);return;}
         connected=false;reset();work("Signing out…",()->{try{session.logout();return "Signed out.";}catch(Exception e){return "Signed out locally. Check revocation in ChatGPT settings."; }},this::status);
     }
-    void login(boolean fresh){
-        work("Finish sign-in in your browser, then return here. Timeout in four minutes.",()->{
-            session.login(fresh,url->runOnUiThread(()->{if(!isDestroyed())open(url);}));return "Plan permission granted. Tap Test account to verify a real reply.";
+    void login(boolean fresh){login(fresh,false);}
+    void login(boolean fresh,boolean reconsent){
+        authWork("Finish sign-in in your browser, then return here. Timeout in eight minutes.",()->{
+            session.login(fresh,reconsent,url->runOnUiThread(()->{if(!isDestroyed())openAuth(url);}));return "Plan permission granted. Tap Test account to verify a real reply.";
         },s->{connected=true;reset();status(s);if(!prefs.getBoolean("welcome",false)&&visible){
             prefs.edit().putBoolean("welcome",true).apply();
             new AlertDialog.Builder(this).setTitle("Using your ChatGPT plan").setMessage("Requests use your ChatGPT allowance or available credits. Manage usage in ChatGPT settings.").setPositiveButton("Continue",null).show();}});
@@ -138,5 +156,5 @@ public class MainActivity extends Activity {
     }
     protected void onResume(){super.onResume();visible=true;}
     protected void onPause(){visible=false;if(tts!=null)tts.stop();super.onPause();}
-    protected void onDestroy(){session.cancel();worker.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
+    protected void onDestroy(){session.cancel();stopAuth();worker.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
 }

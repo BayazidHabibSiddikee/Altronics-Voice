@@ -45,10 +45,21 @@ final class ChatSession {
         }
         int code=h.getResponseCode();
         if(code<200||code>=300){
-            h.disconnect();
+            String requestId=h.getHeaderField("x-request-id");
+            String errorCode="";
+            try(InputStream error=h.getErrorStream()){
+                if(error!=null){
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buf=new byte[1024];int n;
+                    while(bytes.size()<8192&&(n=error.read(buf))!=-1)bytes.write(buf,0,n);
+                    JSONObject bodyError=new JSONObject(bytes.toString("UTF-8"));
+                    JSONObject nested=bodyError.optJSONObject("error");
+                    String raw=nested!=null?nested.optString("code"):bodyError.optString("error");
+                    if(raw.matches("[a-z][a-z0-9_]{0,79}"))errorCode=raw;
+                }
+            }catch(Exception ignored){}finally{h.disconnect();}
             String stage=url.endsWith("/models")?"Model list":url.endsWith("/responses")?"ChatGPT reply":"Authorization";
             String why=code==429?"Usage or rate limit reached. Check ChatGPT settings.":code==403?"Permission denied. Check workspace and plan permissions.":code==401?"Sign in again.":code==400?"Request rejected. Retry sign-in or another model.":"Try again later.";
-            throw new Failure(stage+" (HTTP "+code+"). "+why);
+            throw new Failure(stage+" (HTTP "+code+"). "+why+(errorCode.isEmpty()?"":" Code: "+errorCode)+(requestId!=null&&requestId.matches("[A-Za-z0-9_-]{1,100}")?" Request ID: "+requestId:""));
         }
         return h;
     }
@@ -93,7 +104,7 @@ final class ChatSession {
     java.util.function.Consumer<String> progress=x->{};
     void stage(String code,String message){phase=code+" · ";progress.accept(phase+message);}
     void testReturn(Open open)throws Exception{
-        stage("B1","Waiting for browser return for up to 30 seconds.");
+        stage("B1","Waiting for browser return for up to 45 seconds.");
         String state=secret();
         try(ServerSocket ss=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
             listener=ss;
@@ -102,7 +113,7 @@ final class ChatSession {
         }finally{listener=null;}
     }
     static String receive(ServerSocket ss,String state,boolean test)throws Exception{
-        long end=System.nanoTime()+(test?30L:240L)*1000000000L;
+        long end=System.nanoTime()+(test?45L:480L)*1000000000L;
         while(System.nanoTime()<end){
             ss.setSoTimeout(1500);
             try(Socket s=ss.accept()){
@@ -121,7 +132,7 @@ final class ChatSession {
                 }
                 if(matches!=1||request[1].contains("#"))continue;
                 String note=test?"Browser return works. Switch back to Altronics Voice.":"Return to Altronics Voice to check your account result. You may close this tab.";
-                try{s.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"+note).getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
+                try{s.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: "+note.getBytes(StandardCharsets.UTF_8).length+"\r\nConnection: close\r\n\r\n"+note).getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
                 return u;
             }catch(IOException|IllegalArgumentException e){
                 if(ss.isClosed())throw new Failure("Browser return cancelled.");
@@ -130,7 +141,13 @@ final class ChatSession {
         }
         throw new Failure(test?"Browser test timed out. Retry with Altronics and Chrome in split screen.":"No browser return received. Run Test browser return.");
     }
-    void login(boolean fresh,Open open)throws Exception{
+    static String authorizeUrl(String saved,String host,String redirect,String state,String nonce,String challenge,boolean reconsent)throws Exception{
+        return AUTH+"/api/accounts/authorize?"+form("client_id",saved==null?"dynamic_agent_client":saved,"ext_agent_host_id",host,
+             "response_type","code","redirect_uri",redirect,"scope","openid profile email offline_access resource.invoke "+SCOPE,
+             "resource",API,"state",state,"nonce",nonce,"code_challenge_method","S256","code_challenge",challenge)
+             +(saved==null?"&agent_name_hint=Altronics%20Voice":"")+(saved!=null&&reconsent?"&prompt=consent":"");
+    }
+    void login(boolean fresh,boolean reconsent,Open open)throws Exception{
         stage("A0","Starting sign-in…");
         String host=prefs.getString("host",null);
         if(host==null){host="urn:uuid:"+UUID.randomUUID();require(prefs.edit().putString("host",host).commit(),"Cannot save installation ID.");}
@@ -139,16 +156,14 @@ final class ChatSession {
         Uri callback;String redirect;
         try(ServerSocket ss=new ServerSocket(0,4,InetAddress.getByName("127.0.0.1"))){
             listener=ss;redirect="http://127.0.0.1:"+ss.getLocalPort()+"/auth/callback";
-            stage("A1","Waiting for browser consent and return. Timeout in four minutes.");
-            open.show(AUTH+"/api/accounts/authorize?"+form("client_id",saved==null?"dynamic_agent_client":saved,"ext_agent_host_id",host,
-             "response_type","code","redirect_uri",redirect,"scope","openid profile email offline_access resource.invoke "+SCOPE,
-             "resource",API,"state",state,"nonce",nonce,"code_challenge_method","S256","code_challenge",challenge)
-             +(saved==null?"&agent_name_hint=Altronics%20Voice":""));
+            stage("A1","Waiting for browser consent and return. Timeout in eight minutes.");
+            open.show(authorizeUrl(saved,host,redirect,state,nonce,challenge,reconsent));
             callback=Uri.parse(receive(ss,state,false));
             stage("A2","Checking browser return…");
             require(callback.getQueryParameters("state").size()==1&&state.equals(callback.getQueryParameter("state")),"Invalid browser return.");
         }finally{listener=null;}
-        require(callback.getQueryParameter("error")==null,"Authorization declined or unavailable. Check the selected workspace and ChatGPT plan permissions.");
+        require(callback.getQueryParameters("error").isEmpty(),"Authorization declined or unavailable. Check the selected workspace and ChatGPT plan permissions.");
+        require(callback.getQueryParameters("code").size()==1&&callback.getQueryParameters("client_id").size()<=1,"Incomplete or malformed browser return.");
         String issued=callback.getQueryParameter("client_id"),code=callback.getQueryParameter("code");
         if(issued==null)issued=saved;
         require(issued!=null&&!issued.isEmpty()&&!"dynamic_agent_client".equals(issued)&&(saved==null||saved.equals(issued))&&code!=null&&!code.isEmpty(),"Incomplete sign-in. Try again.");
