@@ -1,5 +1,6 @@
 package com.altronics.browser;
 import java.io.*;
+import java.net.*;
 import java.security.*;
 import java.security.interfaces.RSAPublicKey;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,16 @@ class VoiceTest {
  static String b(String s){return ChatSession.b64(s.getBytes(StandardCharsets.UTF_8));}
  static String stream(String s)throws Exception{return ChatSession.stream(new BufferedReader(new StringReader(s)));}
  public static void main(String[] args)throws Exception{
+  try(ServerSocket ss=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"))){
+   String host="127.0.0.1:"+ss.getLocalPort();
+   try(Socket dropped=new Socket("127.0.0.1",ss.getLocalPort())){dropped.setSoLinger(true,0);}
+   for(String query:new String[]{"state=bad","state=ok&state=ok","%ZZ=1&state=ok","state=ok&probe=1"}){
+    try(Socket sender=new Socket("127.0.0.1",ss.getLocalPort())){
+     sender.getOutputStream().write(("GET /auth/callback?"+query+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+    }
+   }
+   check(ChatSession.receive(ss,"ok",true).equals("http://"+host+"/auth/callback?state=ok&probe=1"));
+  }
    String d="data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n";
    check(stream(d+d+"data: {\"type\":\"response.completed\"}\n").equals("HelloHello"));
    reject(()->stream(d));reject(()->stream(d+"data: [DONE]\n"));

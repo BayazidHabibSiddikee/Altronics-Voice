@@ -14,6 +14,7 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     static final int BG=0xff101a21,CARD=0xff20323e,INK=0xffeff7f9,DIM=0xffb2c4ce,MINT=0xff65efd0;
+    Button browserTest;
     ChatSession session; SharedPreferences prefs; ExecutorService worker=Executors.newSingleThreadExecutor();
     TextToSpeech tts; boolean ttsReady,busy,connected,bn,visible,recognizing; int selected;
     TextView state,profile,reply,voiceInfo;EditText input;
@@ -41,6 +42,11 @@ public class MainActivity extends Activity {
         label("Altronics Voice",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
         state=label("Sign in to check your workspace. You can sample voices before signing in.",15,MINT);
         sign=btn(row(),"Continue with ChatGPT",this::signAction);primary(sign);
+        session.progress=message->runOnUiThread(()->{if(!isDestroyed())status(message);});
+        browserTest=btn(row(),"Test browser return",()->work("Opening browser…",()->{
+            session.testReturn(url->runOnUiThread(()->{if(!isDestroyed())open(url);}));
+            return "B2 · Browser return passed. Continue with ChatGPT to check your account.";
+        },this::status));
         LinearLayout accounts=row();another=btn(accounts,"Other workspace",()->login(true));btn(accounts,"Manage usage",()->open("https://chatgpt.com/settings/usage"));
         models=btn(row(),"Model",this::pickModel);
         probe=btn(row(),"Test account",()->ask("Say exactly: Altronics is connected.",true));
@@ -65,6 +71,7 @@ public class MainActivity extends Activity {
         profile.setText(person().name+"   /   "+person().role);profile.setTextColor(person().color);
         for(int i=0;i<6;i++){buttons[i].setBackground(bg(i==selected?person().color:CARD));buttons[i].setTextColor(i==selected?BG:BrowserCore.PERSONAS[i].color);}
         language.setText(bn?"বাংলা  ·  Switch":"English  ·  Switch");language.setEnabled(!busy);
+        browserTest.setVisibility(connected?View.GONE:View.VISIBLE);browserTest.setEnabled(!busy);
         sign.setText(connected?"Sign out":"Continue with ChatGPT");sign.setEnabled(!busy);another.setVisibility(!connected&&prefs.contains("client")?View.VISIBLE:View.GONE);another.setEnabled(!busy);
         models.setVisibility(connected?View.VISIBLE:View.GONE);models.setEnabled(!busy);
         if(connected&&!busy)models.setText("Using ChatGPT plan · "+session.modelName());
@@ -77,8 +84,8 @@ public class MainActivity extends Activity {
     void work(String label,Task task,java.util.function.Consumer<String> done){
         if(busy)return;busy=true;update();status(label);
         worker.execute(()->{
-            try{String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;done.accept(out);update();});}
-            catch(Exception e){String msg=e instanceof ChatSession.Failure?e.getMessage():"Connection or verification failed ("+e.getClass().getSimpleName()+"). Retry or sign in again.";
+            try{session.phase="";String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;done.accept(out);update();});}
+            catch(Exception e){String msg=session.phase+(e instanceof ChatSession.Failure?e.getMessage():"Connection or verification failed ("+e.getClass().getSimpleName()+"). Retry or sign in again.");
                 runOnUiThread(()->{if(!isDestroyed()){busy=false;status(msg);update();}});}
         });
     }
