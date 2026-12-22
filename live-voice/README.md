@@ -11,8 +11,7 @@ Connect an authenticated native WebSocket to `GET /v1/live?provider=cloudflare&l
 - Keep multi-provider comparison a separate, explicit text action. Do not send microphone audio to other providers through this route.
 
 ## Checks
-Run `npm ci` and `node --test test/policy.test.mjs`. Build without any deployment with `npx wrangler deploy --dry-run --outdir /tmp/altronics-live-bundle`.
-For the isolated socket smoke test, run `npx wrangler deploy --dry-run --config test/wrangler.fixture.jsonc --outdir /tmp/altronics-fixture-bundle` followed by `node test/socket-smoke.mjs /tmp/altronics-fixture-bundle/fixture-worker.js`. That fixture uses synthetic binary frame markers and fake STT/TTS, not a microphone or Cloudflare AI. Never publish the fixture Worker.
+Install the pinned dependencies once with `npm ci`. Then run `npm run test:offline`. It checks authorization and capture limits, dry-runs both bundles, and exercises the SDK WebSocket with simulated speech onset and PCM. It sends no real voice or model requests, does not use the Cloudflare account, and never deploys anything. A pass proves that the Worker can stop the canceled reply and deliver the next one in a local fixture; it does not prove Android microphone capture, echo cancellation, or actual device playback. Never publish the fixture Worker.
 
 ## Before enabling
 Confirm the account's Workers Free allocation and no paid overage; the current connector cannot inspect Cloudflare billing. Confirm that the existing pilot can serve as a secure internal binding. Do not enable payments or add a card. Only use an isolated authenticated staging deployment after budget and data-handling checks. Validate actual audio, echo cancellation, interrupt discard, failure recovery, call timeout, and mic release on Android. Bangla (`bn-BD`) needs a separate STT/TTS evaluation; the English voice path must not claim Bangla support.
