@@ -5,29 +5,37 @@ import getpass
 import json
 import re
 import sys
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+import subprocess
 
 ORIGIN = "https://altronics-voice-v04-test.2208053-mte-ruet.workers.dev"
 PROVIDERS = ("cloudflare", "openai", "gemini", "claude")
 MAX_RESPONSE = 32_768
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, msg, headers, newurl):
-        return None
+class PilotHTTPError(Exception):
+    def __init__(self, code):
+        self.code = code
 
 def request(path, session=None, body=None):
-    headers = {"Accept": "application/json"}
+    # Supply credentials over stdin, not as command-line arguments.
+    configuration = ['header = "Accept: application/json"']
     if session:
-        headers["Authorization"] = "Bearer " + session
+        if not re.fullmatch(r"[0-9a-f]{64}", session):
+            raise ValueError("Invalid session")
+        configuration.append('header = "Authorization: Bearer ' + session + '"')
     if body is not None:
-        headers["Content-Type"] = "application/json"
-    req = Request(ORIGIN + path, headers=headers,
-                  data=json.dumps(body).encode("utf-8") if body is not None else None)
-    with build_opener(NoRedirect()).open(req, timeout=35) as response:
-        raw = response.read(MAX_RESPONSE + 1)
-    if len(raw) > MAX_RESPONSE:
-        raise ValueError("Response too large")
+        configuration.extend(['header = "Content-Type: application/json"',
+                              "data-binary = " + json.dumps(json.dumps(body))])
+    call = subprocess.run(["curl", "--disable", "--silent", "--show-error",
+                           "--proto", "=https", "--max-redirs", "0", "--max-time", "35",
+                           "--max-filesize", str(MAX_RESPONSE), "--config", "-",
+                           "--write-out", "\\n%{http_code}", ORIGIN + path],
+                          input=("\n".join(configuration)+"\n").encode(),
+                          capture_output=True, timeout=40, check=True)
+    raw, _, status = call.stdout.rpartition(b"\n")
+    if len(raw) > MAX_RESPONSE or not status.isdigit():
+        raise ValueError("Invalid response")
+    if status != b"200":
+        raise PilotHTTPError(int(status))
     decoded = json.loads(raw)
     if not isinstance(decoded, dict):
         raise ValueError("Expected JSON object")
@@ -77,10 +85,10 @@ def main():
     args = parser.parse_args()
     try:
         return run(args)
-    except HTTPError as error:
+    except PilotHTTPError as error:
         print(f"Pilot returned HTTP {error.code}; no retry performed.", file=sys.stderr)
         return 1
-    except (URLError, TimeoutError, ValueError, EOFError):
+    except (OSError, subprocess.SubprocessError, TimeoutError, ValueError, EOFError):
         print("Could not complete the check. Check the network, session or pilot configuration.", file=sys.stderr)
         return 1
 

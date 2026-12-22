@@ -15,6 +15,6 @@ Google sign-in establishes Altronics identity. ChatGPT or Gemini app subscriptio
 
 An operator already holding a disposable pilot session from the official activation flow can run `python3 doctor.py --check-providers` for a read-only availability check. Do not extract sessions from Android or share them. With approval for one potentially billable test request, `python3 doctor.py --live-provider gemini` sends exactly one synthetic sentence to the chosen enabled provider and never prints the credential or response. Run each provider independently before testing comparison. Realtime audio is a different integration; this script does not test microphone capture, spoken interruption, or streaming.
 
-Local tests: `python3 -m unittest -v test_doctor.py`.
+The checker uses Python 3 and curl. Local tests: `python3 -m unittest -v test_doctor.py`.
 
 References: [Google Web Server OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [ChatGPT plan sharing](https://developers.openai.com/siwc/token-sharing-open-source) · [Gemini API OAuth](https://ai.google.dev/gemini-api/docs/oauth).
