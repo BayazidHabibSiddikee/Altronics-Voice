@@ -16,7 +16,7 @@ public class MainActivity extends Activity {
     static final int BG=0xff101a21,CARD=0xff20323e,INK=0xffeff7f9,DIM=0xffb2c4ce,MINT=0xff65efd0;
     Button browserTest,cancelAuth,consent;
     boolean authRunning;
-    ChatSession session; SharedPreferences prefs; ExecutorService worker=Executors.newSingleThreadExecutor();
+    CloudSession session; SharedPreferences prefs; ExecutorService worker=Executors.newSingleThreadExecutor();
     TextToSpeech tts; boolean ttsReady,busy,connected,bn,visible,recognizing; int selected;
     TextView state,profile,reply,voiceInfo;EditText input;
     Button sign,models,probe,talk,send,language,again,another;
@@ -37,22 +37,18 @@ public class MainActivity extends Activity {
     BrowserCore.Persona person(){return BrowserCore.PERSONAS[selected];}
     public void onCreate(Bundle saved){
         super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        prefs=getSharedPreferences("local",MODE_PRIVATE);session=new ChatSession(prefs);bn=prefs.getBoolean("bn",false);selected=prefs.getInt("persona",2);
+        prefs=getSharedPreferences("local",MODE_PRIVATE);session=new CloudSession(prefs);bn=prefs.getBoolean("bn",false);selected=prefs.getInt("persona",2);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);scroll.setFitsSystemWindows(true);
         panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(14),dp(14),dp(14),dp(30));scroll.addView(panel);setContentView(scroll);
-        label("Altronics Voice · 0.3.2",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
+        label("Altronics Voice · 0.4",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
         state=label("Sign in to check your workspace. You can sample voices before signing in.",15,MINT);
-        sign=btn(row(),"Continue with ChatGPT",this::signAction);primary(sign);
-        session.progress=message->runOnUiThread(()->{if(!isDestroyed())status(message);});
-        browserTest=btn(row(),"Test browser return",()->authWork("Opening browser…",()->{
-            session.testReturn(url->runOnUiThread(()->{if(!isDestroyed())openAuth(url);}));
-            return "B2 · Browser return passed. Continue with ChatGPT to check your account.";
-        },this::status));
-        cancelAuth=btn(row(),"Cancel browser wait",()->{session.cancel();status("Cancelling browser wait…");});
-        consent=btn(row(),"Retry plan permission",()->login(false,true));
-        LinearLayout accounts=row();another=btn(accounts,"Other workspace",()->login(true));btn(accounts,"Manage usage",()->open("https://chatgpt.com/settings/usage"));
-        models=btn(row(),"Model",this::pickModel);
-        probe=btn(row(),"Test account",()->ask("Say exactly: Altronics is connected.",true));
+        sign=btn(row(),"Continue with Google",this::signAction);primary(sign);
+        browserTest=btn(row(),"Activate tester account",this::activate);
+        cancelAuth=btn(row(),"Cancel sign-in",()->session.cancel());
+        consent=btn(row(),"Reconnect saved session",this::restore);
+        LinearLayout accounts=row();another=btn(accounts,"Account usage",()->work("Checking usage…",session::me,this::status));
+        models=btn(row(),"Gemma 4 · Altronics Cloud",()->{});
+        probe=btn(row(),"Test AI reply",()->ask("Say exactly: Altronics is connected.",true));
         profile=label("",18,INK);profile.setTypeface(Typeface.DEFAULT_BOLD);
         for(int i=0;i<6;i+=2){
             LinearLayout r=row();for(int j=i;j<i+2;j++){final int k=j;BrowserCore.Persona p=BrowserCore.PERSONAS[k];
@@ -64,11 +60,11 @@ public class MainActivity extends Activity {
         talk=btn(row(),"Talk",this::listen);primary(talk);
         input=new EditText(this);input.setHint("Or type a question");input.setHintTextColor(DIM);input.setTextColor(INK);input.setBackground(bg(CARD));input.setPadding(dp(13),dp(12),dp(13),dp(12));input.setMaxLines(4);panel.addView(input);
         LinearLayout actions=row();send=btn(actions,"Send",()->ask(input.getText().toString(),false));again=btn(actions,"Replay",()->speak(last));btn(actions,"Clear",()->{if(!busy)reset();});
-        reply=label("Your question and the completed GPT reply will appear here.",17,INK);reply.setTextIsSelectable(true);
-        label("Talk uses Android speech recognition. The speech service may process audio online. Your transcript and up to six recent exchanges go to OpenAI. Test account uses one short request. Plan limits or available credits apply. Changing persona clears context.",14,DIM);
-        update();tts=new TextToSpeech(this,result->runOnUiThread(()->{ttsReady=result==TextToSpeech.SUCCESS;voiceInfo.setText(ttsReady?"Tap a persona to preview its voice.":"No Android speech engine available.");}));
+        reply=label("Your question and the AI reply will appear here.",17,INK);reply.setTextIsSelectable(true);
+        label("Talk uses Android speech recognition. The speech service may process audio online. Your transcript goes to Altronics Cloud and Cloudflare Workers AI. Pilot replies are limited to 10 daily per account. Payments are disabled. Voice synthesis uses the installed Android speech engine.",14,DIM);
+        update();if(session.hasSaved())restore();tts=new TextToSpeech(this,result->runOnUiThread(()->{ttsReady=result==TextToSpeech.SUCCESS;voiceInfo.setText(ttsReady?"Tap a persona to preview its voice.":"No Android speech engine available.");}));
     }
-    void reset(){session.clear();last="";reply.setText("");input.setText("");again.setEnabled(false);if(tts!=null)tts.stop();}
+    void reset(){last="";reply.setText("");input.setText("");again.setEnabled(false);if(tts!=null)tts.stop();}
     void update(){
         prefs.edit().putBoolean("bn",bn).putInt("persona",selected).apply();
         profile.setText(person().name+"   /   "+person().role);profile.setTextColor(person().color);
@@ -76,10 +72,10 @@ public class MainActivity extends Activity {
         language.setText(bn?"বাংলা  ·  Switch":"English  ·  Switch");language.setEnabled(!busy);
         browserTest.setVisibility(connected?View.GONE:View.VISIBLE);browserTest.setEnabled(!busy);
         cancelAuth.setVisibility(authRunning&&busy?View.VISIBLE:View.GONE);
-        consent.setVisibility(!connected&&prefs.contains("client")?View.VISIBLE:View.GONE);consent.setEnabled(!busy);
-        sign.setText(connected?"Sign out":"Continue with ChatGPT");sign.setEnabled(!busy);another.setVisibility(!connected&&prefs.contains("client")?View.VISIBLE:View.GONE);another.setEnabled(!busy);
-        models.setVisibility(connected?View.VISIBLE:View.GONE);models.setEnabled(!busy);
-        if(connected&&!busy)models.setText("Using ChatGPT plan · "+session.modelName());
+        consent.setVisibility(!connected&&session.hasSaved()?View.VISIBLE:View.GONE);consent.setEnabled(!busy);
+        sign.setText(connected?"Sign out":"Continue with Google");sign.setEnabled(!busy);
+        another.setVisibility(connected?View.VISIBLE:View.GONE);another.setEnabled(!busy);
+        models.setVisibility(connected?View.VISIBLE:View.GONE);models.setEnabled(false);
         probe.setVisibility(connected?View.VISIBLE:View.GONE);probe.setEnabled(!busy);
         for(Button b:new Button[]{talk,send}){b.setEnabled(connected&&!busy);b.setAlpha(b.isEnabled()?1f:.45f);}
         again.setEnabled(!last.isEmpty());talk.setText(busy?"Please wait…":"Talk to "+person().name);
@@ -87,7 +83,7 @@ public class MainActivity extends Activity {
     void open(String u){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE));}catch(Exception e){session.cancel();status("No browser available.");}}
     void openAuth(String u){
         try{Intent browser=new Intent(Intent.ACTION_VIEW,Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE);
-            startActivity(Intent.createChooser(browser,"Choose browser for ChatGPT"));
+            startActivity(Intent.createChooser(browser,"Choose browser for Google sign-in"));
         }catch(Exception e){session.cancel();status("No browser available.");}
     }
     void stopAuth(){if(authRunning){authRunning=false;stopService(new Intent(this,AuthKeepAlive.class));}}
@@ -101,34 +97,30 @@ public class MainActivity extends Activity {
     void work(String label,Task task,java.util.function.Consumer<String> done){
         if(busy)return;busy=true;update();status(label);
         worker.execute(()->{
-            try{session.phase="";String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;stopAuth();done.accept(out);update();});}
-            catch(Exception e){String msg=session.phase+(e instanceof ChatSession.Failure?e.getMessage():"Connection or verification failed ("+e.getClass().getSimpleName()+"). Retry or sign in again.");
-                runOnUiThread(()->{if(!isDestroyed()){busy=false;stopAuth();status(msg);update();}});}
+            try{String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;stopAuth();done.accept(out);update();});}
+            catch(Exception e){String msg=(e instanceof ChatSession.Failure?e.getMessage():"Connection or verification failed ("+e.getClass().getSimpleName()+"). Retry or sign in again.");
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;stopAuth();if(!session.active())connected=false;status(msg);update();}});}
         });
     }
+    void signed(String msg){connected=true;reset();status(msg);}
+    void restore(){work("Restoring session…",()->{session.restore();return session.me();},this::signed);}
+    void activate(){
+        EditText code=new EditText(this);code.setSingleLine(true);code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle("One-time Altronics tester code").setView(code).setNegativeButton("Cancel",null).setPositiveButton("Activate",(d,w)->{
+            String k=code.getText().toString().trim();work("Activating…",()->{session.activate(k);return "Activated. Tap Test AI reply.";},this::signed);
+        }).show();
+    }
     void signAction(){
-        if(!connected){login(false);return;}
-        connected=false;reset();work("Signing out…",()->{try{session.logout();return "Signed out.";}catch(Exception e){return "Signed out locally. Check revocation in ChatGPT settings."; }},this::status);
+        if(connected){connected=false;reset();work("Signing out…",()->{session.logout();return "Signed out.";},this::status);return;}
+        authWork("Opening Google sign-in…",()->{session.google(url->runOnUiThread(()->{if(!isDestroyed())openAuth(url);}));return "Connected. Tap Test AI reply.";},this::signed);
     }
-    void login(boolean fresh){login(fresh,false);}
-    void login(boolean fresh,boolean reconsent){
-        authWork("Finish sign-in in your browser, then return here. Timeout in eight minutes.",()->{
-            session.login(fresh,reconsent,url->runOnUiThread(()->{if(!isDestroyed())openAuth(url);}));return "Plan permission granted. Tap Test account to verify a real reply.";
-        },s->{connected=true;reset();status(s);if(!prefs.getBoolean("welcome",false)&&visible){
-            prefs.edit().putBoolean("welcome",true).apply();
-            new AlertDialog.Builder(this).setTitle("Using your ChatGPT plan").setMessage("Requests use your ChatGPT allowance or available credits. Manage usage in ChatGPT settings.").setPositiveButton("Continue",null).show();}});
-    }
-    void pickModel(){String[] keys=session.models.keySet().toArray(new String[0]);new AlertDialog.Builder(this).setTitle("ChatGPT model").setItems(session.models.values().toArray(new String[0]),(d,i)->{session.choose(keys[i]);reset();update();status("Model changed. Test this model to verify access.");}).show();}
     void ask(String q,boolean test){
         if(!connected||busy||q.trim().isEmpty())return;
-        if(q.length()>4000){status("Please shorten the question.");return;}
-        String prompt="You are "+person().name+", a fictional Altronics voice companion. "+person().style+" Answer directly in "+(bn?"Bangla":"English")+" using short spoken sentences without markdown. Never claim to control hardware.";
-        if(test)prompt="Repeat the requested phrase exactly.";
-        final String instructions=prompt;last="";reply.setText(q);if(tts!=null)tts.stop();
-        work(test?"Testing a real GPT request…":"Waiting for GPT…",()->session.ask(instructions,q,test),answer->{
-            last=answer;reply.setText(q+"\n\n"+person().name+" · GPT\n"+answer);if(!test)input.setText("");
-            status(test?"Verified · GPT returned a completed reply.":"GPT replied · "+session.modelName());
-            if(visible)speak(answer);
+        if(q.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>2048){status("Please shorten the question.");return;}
+        final int p=selected;final boolean b=bn;last="";reply.setText(q);if(tts!=null)tts.stop();
+        work("Waiting for Altronics Cloud…",()->session.ask(p,b,q),answer->{
+            last=answer;reply.setText(q+"\n\n"+person().name+" · Gemma 4\n"+answer);if(!test)input.setText("");
+            status("Real AI reply received.");if(visible)speak(answer);
         });
     }
     void listen(){

@@ -1,1 +1,1 @@
-9b151d1b212548ac233111e00a6b1cc6776a4306d1cd620042c3915f093cd21d  Altronics-Voice-0.3.apk
+7b7ccfc4c0ef5934a91ff8b705c6a22edae46322d52090cb76c850c5a0ea1bf7  Altronics-Voice-0.4.apk

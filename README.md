@@ -1,17 +1,26 @@
-# Altronics Voice 0.3.2 | Android account test
-This standalone Android 8+ test client is for local use. It uses OpenAI's direct client registration for locally hosted tools. It has no API key, developer account secret, paid API fallback, robot control or embedded login page. BrowserCore is shared with the earlier prototype. Talk and Send use only ChatSession.ask. The sample buttons play fixed greetings locally.
+# Altronics Voice 0.4 — commercial backend pilot
 
-## Try it
-1. Install the signed APK and tap a persona to preview. Install English or Bangla offline voices in Android settings if needed. Device voice saves one preference per persona per language. Pitch and speed vary even if the same base voice is used.
-2. Tap Continue with ChatGPT. Choose an installed system browser on this phone, select the intended workspace if offered and review the requested plan permissions. A temporary foreground service keeps the callback process active for up to eight minutes. Cancel the wait inside the app if consent stalls. Test browser return checks loopback without contacting OpenAI. After the browser reports a callback, switch back to Altronics. The callback uses 127.0.0.1 with a temporary random port. Do not share the URL.
-3. If access is granted, check the selected model and tap Test account. A completed text response verifies a request on this registration. The app cannot independently confirm the workspace name. Test account consumes one request. Eligible requests count toward plan limits or available credits. Check Manage usage before testing.
-4. Tap Talk and ask a new question. Try all six profiles. The Android speech recognizer may send audio to its own service. Text goes directly to OpenAI, including the last six exchanges in this session. Reply playback requires an installed offline Android TTS voice. Use Replay if Altronics was backgrounded. Changing language, persona or model clears conversational context.
-5. Sign out ends the local session and requests refresh token revocation. Tokens are held in process memory only. Installation ID, registration ID, subject ID, and voice preferences remain locally for return visits. Use Other workspace while disconnected for a new registration. Clear app data to remove local identifiers. To revoke access separately, review ChatGPT settings.
+Standalone Android 8+ client with six fictional voice styles, English/Bangla speech, and authenticated Google Gemma 4 inference through Altronics' Cloudflare Worker. This is a limited pilot, not a production billing launch.
 
-## Limits
-Business plan usage depends on workspace controls and account eligibility. A stuck provider consent page cannot be repaired by the local callback listener; try another browser and check workspace external access. Real Team/Business access in this app remains unverified. Rejection, a missing permission, or inability to list models does not independently identify the reason. Browser handoff, OS process lifetime, speech recognition, actual plan access and voice playback require a physical test. This is turn-based, not continuous audio. No sign-in is required to hear persona samples.
+## Test
+1. Install the signed APK from downloads. Activate a tester account using a one-time code issued by the admin dashboard. Google sign-in is implemented but requires setup below.
+2. Tap Test AI reply, then Talk. Android's speech recognition service may process audio online; the transcript is sent to Cloudflare. Replies use installed offline Android voices. Voices depend on installed voice packs, with different pitch and speed for six profiles.
+3. Account usage displays today's reservations. Sessions are encrypted with Android Keystore and expire after seven days. Sign out revokes the session. Latest reply is displayed; this release makes independent single-turn requests.
+4. The pilot does not implement robot motor control, conversation history, or paid subscriptions.
 
-## Build
-Open the folder with Android Studio, SDK 35, JDK 17 and Gradle 8.9. Run gradle :app:assembleDebug. The supplied APK was built directly with Android 35 build tools, javac 17 source level and D8, then aligned and signed with a local test key. Rebuilds have a different signature. Never distribute a signing key.
-Run sh test-core.sh for shared core logic. VoiceTest.java exercises fixture-based token validation and streaming with the compiled app classes, Android SDK android.jar and org.json:json:20240303 on the JVM classpath (place org.json before android.jar). No fixture contacts an account.
-https://developers.openai.com/siwc/token-sharing-open-source
+## Backend
+- Worker: https://altronics-voice-v04-test.2208053-mte-ruet.workers.dev
+- Admin dashboard: /admin (administrator credential required; never store credentials in source).
+- D1: altronics-voice-v04-test; schema in backend/schema.sql.
+- Bindings: DB (D1), AI (Workers AI), PUBLIC_ORIGIN (the exact HTTPS origin), ADMIN_HASH (SHA-256 of a securely generated 32-byte hex administrator credential, stored as a Worker secret).
+- Deployment uses the Cloudflare API with multipart metadata, main_module worker.mjs and the bindings above. No paid services activated.
+- One-time invites expire after 24 hours. D1 stores hashes of invites and session tokens. Server-side admission atomically reserves a request before inference; failed requests also consume quota. 10 reservations per account per UTC day, maximum 50 globally per day, admin may lower or pause. Prompts limited to 2048 UTF-8 bytes, completion tokens capped at 512. Limits apply to this Worker, not to all Cloudflare account usage. Review Cloudflare billing separately.
+- Subscriptions schema is inactive preparation only. No checkout, Paddle integration, paid entitlements, or collection of money.
+
+## Google OAuth setup
+Create a Google Cloud OAuth **web application** client with authorized redirect URI:
+https://altronics-voice-v04-test.2208053-mte-ruet.workers.dev/auth/callback
+Configure consent screen and test users in Google Cloud. Configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as Worker secrets. The flow uses external browser, server-side PKCE, single-use state, Google userinfo verified identity, and a separate polling proof. It only requests basic identity scopes. Do not embed the secret in Android. Until credentials are configured the server explicitly declines Google login; one-time invites provide the pilot path. Live Google sign-in still requires verification.
+
+## Tests/build
+Run python3 backend/test_quota.py, node --check backend/worker.mjs, sh test-core.sh. VoiceTest.java exercises earlier OAuth and stream fixtures and HTTP loopback. Android app requires SDK 35, min SDK 26, Java 17. The pilot APK is signed by the existing local test certificate. Never distribute a private signing key. Physical-device speech/Google login testing remains outstanding.
