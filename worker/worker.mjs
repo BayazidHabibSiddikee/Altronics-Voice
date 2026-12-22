@@ -1,3 +1,4 @@
+import {previewReaction} from "./reactions.mjs";
 import {CLOUDFLARE_MODEL as MODEL,available,context,generate,ids} from "./providers.mjs";
 const styles=["Playful curious explorer; simple language","Energetic creative partner","Practical technically curious partner","Warm patient mentor","Measured reflective guide","Gentle storyteller"];
 const names=["Pip","Nova","Kai","Maya","Rohan","Sage"];
@@ -65,7 +66,7 @@ export default {async fetch(req,e){try{
   }));
   const firstAnswer=results.find(row=>row.answer);
   if(!firstAnswer)return json({error:"AI temporarily unavailable. No automatic retry.",results},502);
-  return json({answer:firstAnswer.answer,model:firstAnswer.model,results});
+  return json({answer:firstAnswer.answer,model:firstAnswer.model,results,reaction:previewReaction(firstAnswer.answer,b.language)});
  }
  return err("Not found",404);
  }catch{return err("Request could not be processed",500);}}};

@@ -66,7 +66,7 @@ test("real Worker dispatch: auth, backward compatibility, parallel comparison an
     const caps=await (await worker.fetch(request("/providers"),env)).json();
     assert.equal(caps.providers.claude,"claude-fixture");assert.ok(!JSON.stringify(caps).includes("fixture-claude"));
     const one=await worker.fetch(request("/chat",prompt(undefined)),env);
-    assert.equal(one.status,200);assert.equal((await one.json()).answer,"cloud answer");
+    assert.equal(one.status,200);const normal=await one.json();assert.equal(normal.answer,"cloud answer");assert.deepEqual(normal.reaction,{v:1,gesture:"idle",preview_only:true});
     const all=await worker.fetch(request("/chat",prompt(["gemini","cloudflare","claude","openai"])),env);
     assert.equal(all.status,200);
     const body=await all.json();
@@ -127,4 +127,19 @@ test("Google login validates state and binds the callback to the original app pr
     assert.equal((await worker.fetch(request("/auth/callback?state="+state+"&code=x",null,false),env)).status,401);
     assert.equal(tokenCalls,2);
   }finally{globalThis.fetch=old;db.close();}
+});
+
+test("selected reply explains its text and emits only one preview hint",async()=>{
+ const {db,env}=await dbEnv();
+ const old=globalThis.fetch;let count=0;
+ globalThis.fetch=async()=>{count++;return Response.json({choices:[{message:{content:"Well done! The light is ready."}}]});};
+ try{
+   const r=await worker.fetch(request("/chat",prompt(["openai","cloudflare"])),env);
+   const x=await r.json();
+   assert.equal(r.status,200);
+   assert.equal(x.answer,"Well done! The light is ready.");
+   assert.deepEqual(x.reaction,{v:1,gesture:"happy",preview_only:true});
+   assert.equal(count,1);
+   assert.ok(x.results.every(row=>!Object.hasOwn(row,"reaction")));
+ }finally{globalThis.fetch=old;db.close();}
 });
