@@ -23,6 +23,11 @@ public class MainActivity extends Activity {
     Button sign,models,probe,talk,send,language,again,refresh,google,call,interrupt;
     final Handler handler=new Handler(Looper.getMainLooper());
     final HandsFree hands=new HandsFree();
+    final VoiceFaceState faceState=new VoiceFaceState();
+    RobotFace robotFace;
+    TextView reactionLabel;
+    Runnable faceExpiry;
+    int faceSampleIndex;
     final Map<String,JSONArray> history=new HashMap<>();
     CloudSession.GoogleFlow googleFlow;
     SpeechRecognizer recognizer;
@@ -52,12 +57,19 @@ public class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);scroll.setFitsSystemWindows(true);
         panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(14),dp(14),dp(14),dp(30));scroll.addView(panel);setContentView(scroll);
         label("Altronics Voice",27,INK).setTypeface(Typeface.DEFAULT_BOLD);
-        state=label("Private pilot. Activate with a tester code or listen to the local samples.",15,MINT);
+        robotFace=new RobotFace(this);
+        robotFace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        panel.addView(robotFace,new LinearLayout.LayoutParams(-1,dp(148)));
+        reactionLabel=label("Robot face: Idle",14,DIM);
+        btn(row(),"Try face (offline)",this::sampleFace);
+        state=label(VoiceBuild.ONLINE
+            ?"Private pilot. Activate with a tester code or listen to the local samples."
+            :"Offline face preview. No network or microphone access.",15,MINT);
         sign=btn(row(),"Activate tester",this::signAction);primary(sign);
         LinearLayout accounts=row();refresh=btn(accounts,"Refresh providers",this::refresh);
         models=btn(accounts,"Providers",this::pickModel);
         google=btn(row(),"Sign in with Google",this::startGoogle);
-        label("Google signs you into Altronics. It does not connect a Gemini or ChatGPT subscription.",13,DIM);
+        if(VoiceBuild.ONLINE)label("Google signs you into Altronics. It does not connect a Gemini or ChatGPT subscription.",13,DIM);
         probe=btn(row(),"Test selected providers",()->ask("Say exactly: Altronics is connected.",true));
         profile=label("",18,INK);profile.setTypeface(Typeface.DEFAULT_BOLD);
         for(int i=0;i<6;i+=2){
@@ -73,7 +85,13 @@ public class MainActivity extends Activity {
         input=new EditText(this);input.setHint("Or type a question");input.setHintTextColor(DIM);input.setTextColor(INK);input.setBackground(bg(CARD));input.setPadding(dp(13),dp(12),dp(13),dp(12));input.setMaxLines(4);panel.addView(input);
         LinearLayout actions=row();send=btn(actions,"Send",()->ask(input.getText().toString(),false));again=btn(actions,"Replay",()->speak(last));btn(actions,"Clear",()->{if(!busy)reset();});
         reply=label("Your question and provider replies will appear here.",17,INK);reply.setTextIsSelectable(true);
-        label("Talk uses Android speech recognition and may send audio to its speech service. The pilot sends each question to Cloudflare and the providers you select. Multi-provider mode charges one pilot request per provider and speaks the first selected reply that succeeds. Hands-free is turn-based and stops when the app leaves the screen. Use Interrupt to speak over a reply.",14,DIM);
+        if(!VoiceBuild.ONLINE){
+            for(View child:new View[]{(View)sign.getParent(),accounts,(View)google.getParent(),
+                (View)probe.getParent(),callRow,(View)talk.getParent(),input,actions,reply})
+                child.setVisibility(View.GONE);
+            label("Tap Try face to cycle through four expressions. Sample voices use Android’s installed offline voices.",14,DIM);
+        }
+        if(VoiceBuild.ONLINE)label("Talk uses Android speech recognition and may send audio to its speech service. The pilot sends each question to Cloudflare and the providers you select. Multi-provider mode charges one pilot request per provider and speaks the first selected reply that succeeds. Hands-free is turn-based and stops when the app leaves the screen. Use Interrupt to speak over a reply.",14,DIM);
         update();tts=new TextToSpeech(this,result->runOnUiThread(()->{ttsReady=result==TextToSpeech.SUCCESS;voiceInfo.setText(ttsReady?"Tap a persona to preview its voice.":"No Android speech engine available.");
             if(ttsReady)tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
                 public void onStart(String id){}
@@ -81,15 +99,15 @@ public class MainActivity extends Activity {
                 public void onError(String id){runOnUiThread(()->afterSpeech(id,true));}
             });
         }));
-        if(session.signedIn())refresh();
+        if(VoiceBuild.ONLINE&&session.signedIn())refresh();
     }
-    void reset(){if(hands.active())endCall("Hands-free ended.");history.clear();last="";reply.setText("");input.setText("");again.setEnabled(false);if(tts!=null)tts.stop();}
+    void reset(){resetFace();if(hands.active())endCall("Hands-free ended.");history.clear();last="";reply.setText("");input.setText("");again.setEnabled(false);if(tts!=null)tts.stop();}
     void update(){
         prefs.edit().putBoolean("bn",bn).putInt("persona",selected).apply();
         profile.setText(person().name+"   /   "+person().role);profile.setTextColor(person().color);
         for(int i=0;i<6;i++){buttons[i].setBackground(bg(i==selected?person().color:CARD));buttons[i].setTextColor(i==selected?BG:BrowserCore.PERSONAS[i].color);}
         language.setText(bn?"বাংলা  ·  Switch":"English  ·  Switch");language.setEnabled(!busy);
-        connected=session.signedIn();
+        connected=VoiceBuild.ONLINE&&session.signedIn();
         sign.setText(connected?"Sign out":"Activate tester");sign.setEnabled(!busy);
         refresh.setEnabled(connected&&!busy);models.setEnabled(connected&&!busy&&available.length()>0);
         models.setText(providers.isEmpty()?"Providers":providerNames());
@@ -101,18 +119,23 @@ public class MainActivity extends Activity {
         interrupt.setEnabled(hands.stage()==HandsFree.Stage.SPEAKING);
         models.setEnabled(connected&&!busy&&!hands.active()&&available.length()>0);
         for(Button b:new Button[]{talk,send}){b.setEnabled(connected&&!busy&&!hands.active()&&!providers.isEmpty());b.setAlpha(b.isEnabled()?1f:.45f);}
+        if(!VoiceBuild.ONLINE){
+            sign.setEnabled(false);google.setVisibility(View.GONE);call.setEnabled(false);
+            refresh.setEnabled(false);models.setEnabled(false);probe.setEnabled(false);
+        }
         again.setEnabled(!last.isEmpty());talk.setText(busy?"Please wait…":"Talk to "+person().name);
     }
     interface Task{String run()throws Exception;}
     void work(String label,Task task,java.util.function.Consumer<String> done){
-        if(busy)return;busy=true;update();status(label);
+        if(!VoiceBuild.ONLINE||busy)return;busy=true;update();status(label);
         worker.execute(()->{
             try{String out=task.run();runOnUiThread(()->{if(isDestroyed())return;busy=false;done.accept(out);update();});}
             catch(Exception e){String msg=e instanceof ChatSession.Failure?e.getMessage():"Connection failed. Check your internet and try again.";
-                runOnUiThread(()->{if(!isDestroyed()){busy=false;if(hands.active())endCall(msg);else status(msg);update();}});}
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;resetFace();if(hands.active())endCall(msg);else status(msg);update();}});}
         });
     }
     void signAction(){
+        if(!VoiceBuild.ONLINE)return;
         if(connected){
             if(hands.active())endCall("Signing out…");
             work("Signing out…",()->{try{session.logout();return "Signed out.";}catch(Exception e){return "Signed out on this phone.";}},result->{available=new JSONObject();providers.clear();reset();status(result);});
@@ -127,6 +150,7 @@ public class MainActivity extends Activity {
             }).show();
     }
     void startGoogle(){
+        if(!VoiceBuild.ONLINE)return;
         if(googleFlow!=null){googleFlow=null;handler.removeCallbacks(googlePoll);update();status("Google sign-in cancelled.");return;}
         if(busy||connected)return;
         busy=true;status("Opening Google sign-in…");update();
@@ -191,6 +215,9 @@ public class MainActivity extends Activity {
         if(hands.active()&&hands.stage()!=HandsFree.Stage.WAITING)return;
         final int persona=selected;final boolean bangla=bn;final boolean inCall=hands.active();final List<String> sendTo=new ArrayList<>(providers);final Map<String,JSONArray> context=test?Collections.emptyMap():new HashMap<>(history);
         last="";reply.setText(q);if(tts!=null)tts.stop();
+        clearFaceExpiry();
+        final long faceTicket=test ? 0 : faceState.beginReply();
+        if(test)resetFace();else drawFace();
         work("Waiting for "+providerNames()+"…",()->session.chat(q,persona,bangla,sendTo,context).toString(),raw->{
             try{
                 JSONObject envelope=new JSONObject(raw);JSONArray results=envelope.getJSONArray("results");
@@ -203,8 +230,14 @@ public class MainActivity extends Activity {
                 }
                 last=envelope.getString("answer");reply.setText(text.toString());if(!test)input.setText("");
                 status(test?"At least one selected provider replied.":"Reply ready.");
+                if(visible&&!test&&(!inCall||hands.active())){
+                    JSONObject hint=envelope.optJSONObject("reaction");
+                    VoiceFaceState.Pose pose=hint==null?VoiceFaceState.Pose.IDLE:
+                        VoiceFaceState.decode(hint.opt("v"),hint.opt("gesture"),hint.opt("preview_only"));
+                    if(faceState.accept(faceTicket,pose)){drawFace();expireFace(faceTicket);}
+                }
                 if(visible){if(hands.replying())speak(last,true);else if(!hands.active()&&!test&&!inCall)speak(last);}
-            }catch(JSONException bad){if(hands.active())endCall("Unreadable reply. Hands-free ended.");else status("The pilot returned an unreadable reply.");}
+            }catch(JSONException bad){resetFace();if(hands.active())endCall("Unreadable reply. Hands-free ended.");else status("The pilot returned an unreadable reply.");}
         });
     }
     String clip(String s){int n=s.offsetByCodePoints(0,Math.min(160,s.codePointCount(0,s.length())));return s.substring(0,n);}
@@ -235,7 +268,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(callDeadline,300000);listenInCall();update();
     }
     void endCall(String message){
-        hands.stop();handler.removeCallbacks(callDeadline);callUtterance=null;releaseRecognizer();
+        resetFace();hands.stop();handler.removeCallbacks(callDeadline);callUtterance=null;releaseRecognizer();
         if(tts!=null)tts.stop();status(message);update();
     }
     void releaseRecognizer(){
@@ -244,7 +277,7 @@ public class MainActivity extends Activity {
     }
     void interruptCall(){
         if(!hands.interrupt())return;
-        callUtterance=null;if(tts!=null)tts.stop();listenInCall();update();
+        resetFace();callUtterance=null;if(tts!=null)tts.stop();listenInCall();update();
     }
     void listenInCall(){
         if(!visible||hands.stage()!=HandsFree.Stage.LISTENING)return;
@@ -289,7 +322,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);recognizing=false;
         if(code==23&&result==RESULT_OK&&data!=null){ArrayList<String> a=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(a!=null&&!a.isEmpty()){input.setText(a.get(0));ask(a.get(0),false);}}}
     String voiceKey(){return "voice"+selected+bn;}
-    List<Voice> voices(){ArrayList<Voice> v=new ArrayList<>();if(!ttsReady)return v;Set<Voice> choices=tts.getVoices();if(choices!=null)for(Voice x:choices)if(x.getLocale().getLanguage().equals(bn?"bn":"en")&&!x.isNetworkConnectionRequired()&&!x.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))v.add(x);v.sort(Comparator.comparing(Voice::getName));return v;}
+    List<Voice> voices(){ArrayList<Voice> v=new ArrayList<>();if(!ttsReady)return v;Set<Voice> choices=tts.getVoices();if(choices!=null)for(Voice x:choices)if(x.getLocale().getLanguage().equals(bn?"bn":"en")&&!x.isNetworkConnectionRequired()&&(x.getFeatures()==null||!x.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)))v.add(x);v.sort(Comparator.comparing(Voice::getName));return v;}
     void chooseVoice(){List<Voice> v=voices();String[] names=new String[v.size()+1];names[0]="Automatic";for(int i=0;i<v.size();i++)names[i+1]=v.get(i).getName();
         new AlertDialog.Builder(this).setTitle("Local voice for "+person().name).setItems(names,(d,i)->{prefs.edit().putString(voiceKey(),i==0?"":names[i]).apply();sample();}).show();}
     void sample(){speak(bn?person().bangla:person().greeting);}
@@ -306,7 +339,34 @@ public class MainActivity extends Activity {
             String id=UUID.randomUUID().toString();if(auto&&end==text.length())callUtterance=id;
             if(tts.speak(text.substring(i,end),TextToSpeech.QUEUE_ADD,null,id)==TextToSpeech.ERROR){voiceInfo.setText("Playback failed. Check your installed speech voices.");if(auto)endCall("Playback failed.");break;}i=end;}
     }
-    protected void onResume(){super.onResume();visible=true;if(googleFlow!=null){handler.removeCallbacks(googlePoll);handler.post(googlePoll);}}
-    protected void onPause(){visible=false;handler.removeCallbacks(googlePoll);if(hands.active())endCall("Hands-free ended when the app left the screen.");else if(tts!=null)tts.stop();super.onPause();}
+    void drawFace(){
+        if(robotFace==null)return;
+        VoiceFaceState.Pose pose=faceState.pose();
+        robotFace.setGesture(pose);
+        String name=switch(pose){case HAPPY->"Happy";case SAD->"Sad";case THINK->"Thinking";default->"Idle";};
+        reactionLabel.setText("Robot face: "+name);
+    }
+    void clearFaceExpiry(){if(faceExpiry!=null){handler.removeCallbacks(faceExpiry);faceExpiry=null;}}
+    void expireFace(long ticket){
+        clearFaceExpiry();
+        faceExpiry=()->{faceExpiry=null;if(faceState.expire(ticket)) drawFace();};
+        handler.postDelayed(faceExpiry,3000);
+    }
+    void resetFace(){
+        clearFaceExpiry();
+        faceState.reset();
+        if(robotFace!=null)robotFace.reset();
+        drawFace();
+    }
+    void sampleFace(){
+        if(!visible||busy||hands.active())return;
+        String[] samples={"happy","sad","think","idle"};
+        String demo=samples[Math.floorMod(faceSampleIndex++,samples.length)];
+        long ticket=faceState.sample(VoiceFaceState.decode(1,demo,true));
+        drawFace();
+        expireFace(ticket);
+    }
+    protected void onResume(){super.onResume();visible=true;if(robotFace!=null)robotFace.setForeground(true);if(googleFlow!=null){handler.removeCallbacks(googlePoll);handler.post(googlePoll);}}
+    protected void onPause(){visible=false;resetFace();if(robotFace!=null)robotFace.setForeground(false);handler.removeCallbacks(googlePoll);if(hands.active())endCall("Hands-free ended when the app left the screen.");else if(tts!=null)tts.stop();super.onPause();}
     protected void onDestroy(){handler.removeCallbacksAndMessages(null);releaseRecognizer();worker.shutdownNow();if(tts!=null)tts.shutdown();super.onDestroy();}
 }
