@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Agent, routeAgentRequest } from "agents";
 import { withVoice, WorkersAIFluxSTT } from "agents/voice";
+import { withPlaybackCutoff } from "./speech-onset.mjs";
 import { MODEL, SAMPLE_HZ, CALL_MS, MAX_TURNS, nextBudget, createRouter, isVoiceControl, newAudioBudget, takeAudio } from "./policy.mjs";
 
 export class LiveBudget extends DurableObject {
@@ -50,6 +51,15 @@ export class LiveCall extends Base {
   turns=0;
   messages=[];
   transcriber=new WorkersAIFluxSTT(this.env.AI,{sampleRate:SAMPLE_HZ});
+  createTranscriber(connection){
+    return this.withPlaybackCutoff(this.transcriber,connection);
+  }
+  withPlaybackCutoff(provider,connection){
+    return withPlaybackCutoff(provider,()=>{
+      if(this.active===connection.id)
+        connection.send('{"type":"playback_interrupt"}');
+    });
+  }
   tts={synthesize:async(text,signal)=>{
     if(signal?.aborted||!this.active||Date.now()>=this.expires)return null;
     const output=await this.env.AI.run("@cf/deepgram/aura-2-en",{text:text.slice(0,600),speaker:"luna",encoding:"linear16",container:"none",sample_rate:SAMPLE_HZ});
