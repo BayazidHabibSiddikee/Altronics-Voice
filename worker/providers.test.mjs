@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import worker from "./worker.mjs";
-import {available,generate,ids,CLOUDFLARE_MODEL} from "./providers.mjs";
+import {available,context,generate,ids,CLOUDFLARE_MODEL} from "./providers.mjs";
 const token="a".repeat(64);
 const calls=[];
 let active=0, maxActive=0;
@@ -22,6 +22,20 @@ test("allowlisted orders and configuration",()=>{
   for(const x of [[],["gemini","gemini"],["constructor"],"openai",[null]])assert.throws(()=>ids(x));
   assert.deepEqual(available({}),{cloudflare:null,openai:null,gemini:null,claude:null});
   assert.equal(available(fixture).cloudflare,CLOUDFLARE_MODEL);
+});
+test("history is bounded and isolated by provider",async()=>{
+  const input={gemini:[{user:"my number is twelve",assistant:"noted"}]};
+  const rows=context(input,["gemini"]);
+  assert.deepEqual(rows.gemini,[{role:"user",content:"my number is twelve"},{role:"assistant",content:"noted"}]);
+  assert.throws(()=>context(input,["openai"]));
+  assert.throws(()=>context({gemini:[{user:"x".repeat(161),assistant:"y"}]},["gemini"]));
+  let wire;
+  await generate("gemini",fixture,fixture.GEMINI_MODEL,"persona","what number",async(u,o)=>{
+    wire=JSON.parse(o.body);
+    return Response.json({candidates:[{content:{parts:[{text:"twelve"}]}}]});
+  },rows.gemini);
+  assert.deepEqual(wire.contents.map(x=>x.role),["user","model","user"]);
+  assert.equal(wire.contents[0].parts[0].text,"my number is twelve");
 });
 test("native requests use official endpoints and parse results",async()=>{
   for(const id of ["cloudflare","openai","gemini","claude"]){
@@ -71,4 +85,46 @@ test("real Worker dispatch: auth, backward compatibility, parallel comparison an
     assert.deepEqual(partial.results[0],{provider:"gemini",error:"Provider temporarily unavailable"});
     assert.equal(db.prepare("SELECT count(*) n FROM usage WHERE outcome='failed'").get().n,1);
   }finally{globalThis.fetch=original;db.close();}
+});
+test("Google login validates state and binds the callback to the original app proof",async()=>{
+  const {db,env}=await dbEnv();const old=globalThis.fetch;
+  db.exec("ALTER TABLE customers ADD COLUMN email TEXT; CREATE TABLE oauth_flows(id TEXT PRIMARY KEY,proof TEXT,device TEXT,state TEXT,verifier TEXT,expires INTEGER,used INTEGER DEFAULT 0,customer TEXT); CREATE TABLE devices(id TEXT PRIMARY KEY,customer TEXT)");
+  env.DB.batch=async rows=>{for(const row of rows)await row.run();};
+  Object.assign(env,{GOOGLE_CLIENT_ID:"fake.apps.googleusercontent.com",GOOGLE_CLIENT_SECRET:"fixture-secret",PUBLIC_ORIGIN:"https://pilot.invalid",GOOGLE_ALLOWED_EMAILS:"tester@example.invalid"});
+  let tokenCalls=0,verifiedEmail="not-invited@example.invalid";
+  globalThis.fetch=async(u,o)=>{
+    if(u==="https://oauth2.googleapis.com/token"){
+      tokenCalls++;
+      assert.equal(o.body.get("grant_type"),"authorization_code");
+      assert.equal(o.body.get("redirect_uri"),"https://pilot.invalid/auth/callback");
+      assert.match(o.body.get("code_verifier"),/^[a-f0-9]{64}$/);
+      return Response.json({access_token:"fixture-token"});
+    }
+    assert.equal(u,"https://openidconnect.googleapis.com/v1/userinfo");
+    return Response.json({sub:"test-subject",email:verifiedEmail,email_verified:true});
+  };
+  const device=crypto.randomUUID(),proof="b".repeat(64);
+  try{
+    assert.equal((await worker.fetch(request("/auth/start",{device,proof},false),{...env,GOOGLE_CLIENT_SECRET:""})).status,503);
+    const start=await (await worker.fetch(request("/auth/start",{device,proof},false),env)).json();
+    const url=new URL(start.url);assert.equal(url.hostname,"accounts.google.com");
+    assert.equal(url.searchParams.get("code_challenge_method"),"S256");
+    assert.notEqual(url.searchParams.get("code_challenge"),proof);
+    const state=url.searchParams.get("state");
+    assert.equal((await worker.fetch(request("/auth/callback?state="+"d".repeat(64)+"&code=x",null,false),env)).status,401);
+    assert.equal(tokenCalls,0);
+    const pending=await (await worker.fetch(request("/auth/poll",{id:start.id,proof},false),env)).json();
+    assert.equal(pending.pending,true);
+    assert.equal((await worker.fetch(request("/auth/callback?state="+state+"&code=x",null,false),env)).status,403);
+    verifiedEmail="tester@example.invalid";
+    const next=await (await worker.fetch(request("/auth/start",{device,proof},false),env)).json();
+    const nextState=new URL(next.url).searchParams.get("state");
+    assert.equal((await worker.fetch(request("/auth/callback?state="+nextState+"&code=x",null,false),env)).status,200);
+    assert.equal((await worker.fetch(request("/auth/poll",{id:next.id,proof:"f".repeat(64)},false),env)).status,401);
+    const good=await (await worker.fetch(request("/auth/poll",{id:next.id,proof},false),env)).json();
+    assert.match(good.token,/^[a-f0-9]{64}$/);
+    assert.equal((await worker.fetch(request("/auth/poll",{id:next.id,proof},false),env)).status,401);
+    assert.equal((await worker.fetch(request("/auth/callback?state="+state+"&code=x",null,false),env)).status,401);
+    assert.equal(tokenCalls,2);
+  }finally{globalThis.fetch=old;db.close();}
 });
