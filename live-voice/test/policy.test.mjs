@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createRouter,nextBudget,DAILY_CALLS} from "../src/policy.mjs";
+import {createRouter,nextBudget,DAILY_CALLS,newAudioBudget,takeAudio,isVoiceControl,MAX_PCM_FRAME,MAX_CALL_PCM} from "../src/policy.mjs";
 const token="a".repeat(64),env={VOICE_ENABLED:"yes",AI:{}};
 const request=(path="/v1/live?provider=cloudflare&lang=en",bearer=token,extra={})=>
  new Request("https://fixture.invalid"+path,{headers:{upgrade:"websocket",authorization:"Bearer "+bearer,cookie:"fixture-cookie",...extra}});
@@ -43,4 +43,25 @@ test("global UTC cap resets only upon a new day",()=>{
  for(let i=1;i<=DAILY_CALLS;i++){state=nextBudget(state,"2026-12-22");assert.equal(state.count,i)}
  assert.equal(nextBudget(state,"2026-12-22"),null);
  assert.equal(nextBudget(state,"2026-12-23").count,1);
+});
+
+test("accepts ordinary audio frames, caps bursts and closes a fixed byte budget",()=>{
+ const initial=newAudioBudget(1000);
+ assert.ok(takeAudio(initial,640,1020));
+ for(const n of [0,1,3,MAX_PCM_FRAME+2])assert.equal(takeAudio(initial,n,1020),null);
+ assert.equal(takeAudio({...initial,total:MAX_CALL_PCM},640,2000),null);
+ let s=initial;
+ for(let i=0;i<5;i++)s=takeAudio(s,MAX_PCM_FRAME,1000);
+ assert.equal(takeAudio(s,640,1000),null);
+ assert.ok(takeAudio(s,640,1020));
+ s=initial;
+ for(let i=0;i<80;i++)s=takeAudio(s,2,1000);
+ assert.equal(takeAudio(s,2,1000),null);
+});
+test("only known low-volume voice controls are forwarded",()=>{
+ assert.ok(isVoiceControl('{"type":"start_call"}'));
+ assert.ok(isVoiceControl('{"type":"interrupt"}'));
+ assert.ok(!isVoiceControl('{"type":"text_message","text":"hello"}'));
+ assert.ok(!isVoiceControl('{'));
+ assert.ok(!isVoiceControl('{"type":"end_call"}'+" ".repeat(1100)));
 });

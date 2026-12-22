@@ -40,5 +40,20 @@ try{
  assert.ok(!frames.includes(11),"canceled first audio reached playback");
  sock.send(JSON.stringify({type:"end_call"}));
  await until(v=>v?.type==="status"&&v.status==="idle");
- console.log("Local SDK socket passed: barge-in canceled old audio; later PCM produced a second reply.");
+ sock.close();
+ const r2=await mf.dispatchFetch(url,{headers:{upgrade:"websocket",authorization:"Bearer "+"a".repeat(64)}});
+ assert.equal(r2.status,101);
+ sock=r2.webSocket;
+ const shut=new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error("Expected oversized frame close")),4000);
+   sock.addEventListener("close",e=>{clearTimeout(timer);resolve(e.code);},{once:true});
+ });
+ sock.addEventListener("message",e=>{
+   if(typeof e.data==="string"&&JSON.parse(e.data)?.status==="listening")
+     sock.send(new Uint8Array(6402).buffer);
+ });
+ sock.accept();
+ sock.send(JSON.stringify({type:"start_call"}));
+ assert.equal(await shut,1008);
+ console.log("Local SDK socket passed: barge-in canceled old audio; later PCM produced a second reply; oversized capture was stopped.");
 } finally {sock?.close();await mf.dispose();}

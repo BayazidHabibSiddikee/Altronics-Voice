@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Agent, routeAgentRequest } from "agents";
 import { withVoice, WorkersAIFluxSTT } from "agents/voice";
-import { MODEL, SAMPLE_HZ, CALL_MS, MAX_TURNS, nextBudget, createRouter } from "./policy.mjs";
+import { MODEL, SAMPLE_HZ, CALL_MS, MAX_TURNS, nextBudget, createRouter, isVoiceControl, newAudioBudget, takeAudio } from "./policy.mjs";
 
 export class LiveBudget extends DurableObject {
   async reserve(){
@@ -16,6 +16,33 @@ export class LiveBudget extends DurableObject {
 }
 const Base = withVoice(Agent,{audioFormat:"pcm16",sampleRate:SAMPLE_HZ,historyLimit:4,diagnostics:{enabled:false}});
 export class LiveCall extends Base {
+  constructor(ctx,env){
+    super(ctx,env);
+    // withVoice installs the dispatcher in its constructor. Limit native PCM before STT gets it.
+    const dispatch=this.onMessage.bind(this);
+    this.onMessage=(connection,message)=>{
+      if(typeof message==="string"){
+        if(!isVoiceControl(message)){this.rejectInput(connection);return;}
+        return dispatch(connection,message);
+      }
+      if(this.active!==connection.id||Date.now()>=this.expires){
+        this.rejectInput(connection);return;
+      }
+      const count=message instanceof ArrayBuffer?message.byteLength:0;
+      const next=takeAudio(this.audioBudget,count,Date.now());
+      if(!next){this.rejectInput(connection);return;}
+      this.audioBudget=next;
+      return dispatch(connection,message);
+    };
+  }
+  audioBudget=null;
+  rejectInput(connection){
+    if(this.active===connection.id){
+      this.forceEndCall(connection);
+      this.onCallEnd(connection);
+    }
+    connection.close(1008,"Invalid or excessive audio input");
+  }
   started=false;
   active=null;
   expires=0;
@@ -40,6 +67,7 @@ export class LiveCall extends Base {
     this.started=true;
     this.active=connection.id;
     this.expires=Date.now()+CALL_MS;
+    this.audioBudget=newAudioBudget(Date.now());
     this.timer=setTimeout(()=>this.stop(connection),CALL_MS);
     return true;
   }
@@ -55,6 +83,7 @@ export class LiveCall extends Base {
     clearTimeout(this.timer);
     this.timer=null;
     this.messages=[];
+    this.audioBudget=null;
   }
   // Override SDK persistence: retain only completed turns in memory for this call.
   saveMessage(role,text){

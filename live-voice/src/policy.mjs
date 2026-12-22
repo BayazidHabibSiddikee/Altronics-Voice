@@ -35,3 +35,27 @@ export function createRouter({checkSession,reserve,connect}) {
     }catch{return answer(503,"Voice pilot unavailable");}
   };
 }
+
+export const MAX_PCM_FRAME=6_400;
+export const PCM_BYTES_PER_SECOND=SAMPLE_HZ*2;
+export const MAX_CALL_PCM=PCM_BYTES_PER_SECOND*CALL_MS/1000;
+const PCM_BURST=PCM_BYTES_PER_SECOND;
+const FRAMES_PER_SECOND=80;
+const CONTROL_MESSAGES=new Set(["start_call","end_call","interrupt","start_of_speech","end_of_speech"]);
+export function isVoiceControl(message){
+  if(typeof message!=="string"||message.length>1024)return false;
+  try{return CONTROL_MESSAGES.has(JSON.parse(message)?.type);}
+  catch{return false;}
+}
+export function newAudioBudget(now) {
+  return {at:now,bytes:PCM_BURST,frames:FRAMES_PER_SECOND,total:0};
+}
+export function takeAudio(record,count,now){
+  if(!record||!Number.isInteger(count)||count<2||count%2||count>MAX_PCM_FRAME||record.total+count>MAX_CALL_PCM)
+    return null;
+  const elapsed=Math.max(0,now-record.at)/1000;
+  const bytes=Math.min(PCM_BURST,record.bytes+elapsed*PCM_BYTES_PER_SECOND);
+  const frames=Math.min(FRAMES_PER_SECOND,record.frames+elapsed*FRAMES_PER_SECOND);
+  if(bytes<count||frames<1)return null;
+  return {at:Math.max(now,record.at),bytes:bytes-count,frames:frames-1,total:record.total+count};
+}
