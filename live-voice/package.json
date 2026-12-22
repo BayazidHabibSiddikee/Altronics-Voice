@@ -1,0 +1,1 @@
+{"name":"altronics-live-pilot","private":true,"type":"module","dependencies":{"agents":"0.38.1","esbuild":"0.28.2","wrangler":"4.177.0"},"devDependencies":{"miniflare":"5.20261217.1"}}
