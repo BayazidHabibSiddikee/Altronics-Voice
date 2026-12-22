@@ -1,4 +1,4 @@
-import {CLOUDFLARE_MODEL as MODEL,available,context,generate,ids} from "./providers.mjs";
+import {CLOUDFLARE_MODEL as MODEL,FREE_GEMINI_MODE,FreeQuotaReached,available,context,generate,ids} from "./providers.mjs";
 const styles=["Playful curious explorer; simple language","Energetic creative partner","Practical technically curious partner","Warm patient mentor","Measured reflective guide","Gentle storyteller"];
 const names=["Pip","Nova","Kai","Maya","Rohan","Sage"];
 const now=()=>Math.floor(Date.now()/1000);
@@ -23,7 +23,11 @@ async function auth(req,env){let k=req.headers.get("Authorization")?.replace(/^B
 const ADMIN_HTML=`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Altronics administration</title><style>body{font:16px system-ui;background:#101a21;color:#eff7f9;max-width:760px;margin:36px auto;padding:20px}h1{font-size:30px}section{background:#20323e;padding:20px;margin:16px 0;border-radius:12px}input,button{padding:12px;margin:5px;border-radius:8px;border:0;font:inherit}input{max-width:90%}button{background:#65efd0;color:#101a21;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#b2c4ce}</style><h1>Altronics Cloud</h1><small>Private pilot · Payments disabled</small><section><label>Administrator credential <input id="key" type="password" autocomplete="off"></label><button id="load">Load dashboard</button><pre id="stats"></pre></section><section><label>Global daily request cap <input id="cap" type="number" min="0" max="50" value="50"></label><button id="save">Apply limit</button><button id="pause">Pause AI</button><button id="resume">Resume AI</button></section><section><button id="invite">Create one-time tester code</button><pre id="code"></pre><small>Codes expire after 24 hours. Share privately.</small></section><script>const el=id=>document.getElementById(id);async function call(path,body){let r=await fetch('/admin/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+el('key').value,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});let j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}async function act(fn){try{await fn()}catch(e){el('stats').textContent=e.message}}async function refresh(){let j=await call('stats');el('stats').textContent=JSON.stringify(j,null,2);el('cap').value=j.settings.daily_cap}el('load').onclick=()=>act(refresh);el('save').onclick=()=>act(async()=>{await call('settings',{daily_cap:Number(el('cap').value)});await refresh()});el('pause').onclick=()=>act(async()=>{await call('settings',{paused:1});await refresh()});el('resume').onclick=()=>act(async()=>{await call('settings',{paused:0});await refresh()});el('invite').onclick=()=>act(async()=>{el('code').textContent=(await call('invite',{})).code});</script></html>`;
 export default {async fetch(req,e){try{
  const u=new URL(req.url), p=u.pathname,m=req.method;
- if(m==="GET"&&p==="/health")return json({service:"Altronics Voice",version:"0.4.2",model:MODEL,google:googleReady(e),payments:false});
+ const mode=e.ALTRONICS_PROVIDER_POLICY??"standard";
+ const models=available(e);
+ const defaultProvider=mode===FREE_GEMINI_MODE?"gemini":"cloudflare";
+ const defaultModel=models[defaultProvider];
+ if(m==="GET"&&p==="/health")return json({service:"Altronics Voice",version:"0.4.2",model:defaultModel,provider_policy:mode,google:googleReady(e),payments:false});
  if(m==="GET"&&p==="/admin")return html(ADMIN_HTML);
  if(p.startsWith("/admin/")){
   let k=req.headers.get("Authorization")?.replace(/^Bearer /,"");if(!isToken(k)||await hash(k)!==e.ADMIN_HASH)return err("Unauthorized",401);
@@ -39,14 +43,13 @@ export default {async fetch(req,e){try{
  let s=await auth(req,e);if(!s)return err("Sign in first",401);
  if(m==="POST"&&p==="/auth/logout"){await run(e,"DELETE FROM sessions WHERE hash=?",await hash(req.headers.get("Authorization").slice(7)));return json({ok:true});}
  if(m==="GET"&&p==="/providers")return json({providers:available(e)});
- if(m==="GET"&&p==="/me"){let n=await first(e,"SELECT count(*) n FROM usage WHERE customer=? AND day=?",s.customer,day());return json({plan:"free",used:n.n,limit:10,model:MODEL,payments:false});}
+ if(m==="GET"&&p==="/me"){let n=await first(e,"SELECT count(*) n FROM usage WHERE customer=? AND day=?",s.customer,day());return json({plan:"free",used:n.n,limit:10,model:defaultModel,payments:false});}
  if(m==="POST"&&p==="/chat"){
   let b;try{b=await body(req);}catch{return err("Invalid request body");}
   if(!b||!Number.isInteger(b.persona)||b.persona<0||b.persona>5||!["en","bn"].includes(b.language)||typeof b.text!=="string"||!b.text.trim()||new TextEncoder().encode(b.text).length>2048)return err("Question too long or invalid persona");
   let selected,history;
-  try{selected=ids(b.providers);}catch{return err("Choose one to four different providers");}
+  try{selected=ids(b.providers===undefined?[defaultProvider]:b.providers);}catch{return err("Choose one to four different providers");}
   try{history=context(b.history,selected);}catch{return err("Invalid conversation context");}
-  const models=available(e);
   if(selected.some(p=>!models[p]))return err("A selected provider is not configured. Refresh the provider list.",409);
   const requestIds=selected.map(()=>crypto.randomUUID()),d=day();
   // SQLite serializes this statement: reserve one unit per provider or reserve nothing.
@@ -56,14 +59,17 @@ export default {async fetch(req,e){try{
   const results=await Promise.all(selected.map(async (provider,i)=>{
    let result;
    try{result=await generate(provider,e,models[provider],system,b.text,fetch,history[provider]??[]);}
-   catch {
+   catch(error) {
     await run(e,"UPDATE usage SET outcome='failed' WHERE id=?",requestIds[i]);
+    if(error instanceof FreeQuotaReached)return {provider,error:"Free Gemini quota reached. No fallback was used.",quota:true};
     return {provider,error:"Provider temporarily unavailable"};
    }
    await run(e,"UPDATE usage SET outcome='ok',neurons=? WHERE id=?",result.neurons,requestIds[i]);
    return {provider,answer:result.answer,model:models[provider]};
   }));
   const firstAnswer=results.find(row=>row.answer);
+  if(!firstAnswer&&mode===FREE_GEMINI_MODE&&results.some(r=>r.quota))
+    return json({error:"Free Gemini quota reached. No fallback was used.",results},429);
   if(!firstAnswer)return json({error:"AI temporarily unavailable. No automatic retry.",results},502);
   return json({answer:firstAnswer.answer,model:firstAnswer.model,results});
  }

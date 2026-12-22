@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import worker from "./worker.mjs";
-import {available,context,generate,ids,CLOUDFLARE_MODEL} from "./providers.mjs";
+import {available,context,generate,ids,CLOUDFLARE_MODEL,FREE_GEMINI_MODEL} from "./providers.mjs";
 const token="a".repeat(64);
 const calls=[];
 let active=0, maxActive=0;
@@ -127,4 +127,35 @@ test("Google login validates state and binds the callback to the original app pr
     assert.equal((await worker.fetch(request("/auth/callback?state="+state+"&code=x",null,false),env)).status,401);
     assert.equal(tokenCalls,2);
   }finally{globalThis.fetch=old;db.close();}
+});
+
+test("strict Gemini mode rejects unconfirmed projects and any non-free configuration",async()=>{
+ const env={...fixture,ALTRONICS_PROVIDER_POLICY:"gemini-free",GEMINI_MODEL:FREE_GEMINI_MODEL};
+ assert.deepEqual(available(env),{cloudflare:null,openai:null,gemini:null,claude:null});
+ const verified={...env,GEMINI_FREE_PROJECT_CONFIRMED:"yes"};
+ assert.deepEqual(available(verified),{cloudflare:null,openai:null,gemini:FREE_GEMINI_MODEL,claude:null});
+ assert.equal(available({...verified,GEMINI_MODEL:"gemini-3.1-pro-preview"}).gemini,null);
+ assert.ok(Object.values(available({...verified,ALTRONICS_PROVIDER_POLICY:"invalid"})).every(x=>x===null));
+ const never=()=>{throw new Error("Unexpected outgoing call")};
+ await assert.rejects(generate("openai",verified,"gpt-fixture","p","q",never),/disabled/);
+ await assert.rejects(generate("gemini",verified,"gemini-3.1-pro-preview","p","q",never),/disabled/);
+});
+test("Gemini-only worker picks Gemini in-app, rejects fallbacks and does not retry on quota",async()=>{
+ const {db,env}=await dbEnv();
+ Object.assign(env,{ALTRONICS_PROVIDER_POLICY:"gemini-free",GEMINI_MODEL:FREE_GEMINI_MODEL,GEMINI_FREE_PROJECT_CONFIRMED:"yes"});
+ const old=globalThis.fetch,seen=[];
+ globalThis.fetch=async(u,o)=>{seen.push([u,o]);return mock(u,o)};
+ try{
+   const menu=await(await worker.fetch(request("/providers"),env)).json();
+   assert.deepEqual(menu.providers,{cloudflare:null,openai:null,gemini:FREE_GEMINI_MODEL,claude:null});
+   const success=await worker.fetch(request("/chat",prompt(undefined)),env);
+   assert.equal(success.status,200);
+   assert.equal((await success.json()).results[0].provider,"gemini");
+   assert.match(seen[0][0],/generativelanguage\.googleapis\.com.*gemini-3\.5-flash-lite:generateContent$/);
+   assert.equal((await worker.fetch(request("/chat",prompt(["gemini","openai"])),env)).status,409);
+   assert.equal(seen.length,1);
+   globalThis.fetch=async(u,o)=>{seen.push([u,o]);return new Response(null,{status:429});};
+   assert.equal((await worker.fetch(request("/chat",prompt(["gemini"])),env)).status,429);
+   assert.equal(seen.length,2);
+ }finally{globalThis.fetch=old;db.close();}
 });

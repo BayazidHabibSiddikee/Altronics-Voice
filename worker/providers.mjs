@@ -1,7 +1,16 @@
 export const CLOUDFLARE_MODEL="@cf/google/gemma-4-26b-a4b-it";
+export const FREE_GEMINI_MODEL="gemini-3.5-flash-lite";
+export const FREE_GEMINI_MODE="gemini-free";
+export class FreeQuotaReached extends Error {}
 export const IDS=Object.freeze(["cloudflare","openai","gemini","claude"]);
 const pair=(key,model)=>typeof key==="string"&&!!key.trim()&&typeof model==="string"&&/^[A-Za-z0-9_.:/-]{1,120}$/.test(model);
 export function available(env){
+  const mode=env.ALTRONICS_PROVIDER_POLICY??"standard";
+  if(mode!=="standard"){
+    const verified=mode===FREE_GEMINI_MODE&&env.GEMINI_FREE_PROJECT_CONFIRMED==="yes"&&
+      env.GEMINI_MODEL===FREE_GEMINI_MODEL&&pair(env.GEMINI_API_KEY,env.GEMINI_MODEL);
+    return {cloudflare:null,openai:null,gemini:verified?FREE_GEMINI_MODEL:null,claude:null};
+  }
   return {
     cloudflare:typeof env.AI?.run==="function"?CLOUDFLARE_MODEL:null,
     openai:pair(env.OPENAI_API_KEY,env.OPENAI_MODEL)?env.OPENAI_MODEL:null,
@@ -31,6 +40,9 @@ export function context(input,selected){
   return out;
 }
 export async function generate(provider,env,model,system,text,fetcher=fetch,history=[]){
+  if((env.ALTRONICS_PROVIDER_POLICY??"standard")!=="standard"&&
+    (!IDS.includes(provider)||!model||available(env)[provider]!==model))
+    throw new Error("Provider disabled by pilot policy");
   const messages=[{role:"system",content:system},...history,{role:"user",content:text}];
   if(provider==="cloudflare"){
     const r=await env.AI.run(model,{messages,max_completion_tokens:512,chat_template_kwargs:{enable_thinking:false}});
@@ -44,6 +56,7 @@ export async function generate(provider,env,model,system,text,fetcher=fetch,hist
   if(!Object.hasOwn(adapters,provider))throw new Error("Unsupported provider");
   const [url,auth,body,extract]=adapters[provider]();
   const res=await fetcher(url,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json",...auth},body:JSON.stringify(body),signal:AbortSignal.timeout(22000)});
+  if(res.status===429&&provider==="gemini"&&env.ALTRONICS_PROVIDER_POLICY===FREE_GEMINI_MODE)throw new FreeQuotaReached();
   if(!res.ok)throw new Error("Provider unavailable");
   return clean(extract(await res.json()));
 }
