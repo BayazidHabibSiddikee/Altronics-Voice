@@ -6,12 +6,12 @@ cd "$(dirname "$0")"
 : "${APK_KEYSTORE:?Set APK_KEYSTORE to your local test keystore path}"
 : "${APK_KEYSTORE_PASSWORD:?Set APK_KEYSTORE_PASSWORD in your local environment}"
 : "${APK_KEY_ALIAS:?Set APK_KEY_ALIAS to the existing test signing key alias}"
-dst="${1:-$PWD/Altronics-Robot-Simulator-0.4.3.apk}"
+dst="${1:-$PWD/Altronics-Robot-Simulator-0.4.4.apk}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes" "$tmp/dex"
 tools="$ANDROID_BUILD_TOOLS"
 "$tools/aapt2" compile --dir app/src/main/res -o "$tmp/res.zip"
-"$tools/aapt2" link -I "$ANDROID_JAR" --manifest app/src/main/AndroidManifest.xml -o "$tmp/base.apk" "$tmp/res.zip"
+"$tools/aapt2" link -I "$ANDROID_JAR" --manifest app/src/main/AndroidManifest.xml -A app/src/main/assets -o "$tmp/base.apk" "$tmp/res.zip"
 if command -v javac >/dev/null 2>&1; then
   javac -source 17 -target 17 -encoding UTF-8 -cp "$ANDROID_JAR" -d "$tmp/classes" $(find app/src/main/java -name '*.java')
 else

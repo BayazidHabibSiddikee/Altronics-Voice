@@ -4,21 +4,16 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.Voice;
-import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsets.Type;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.content.Context;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -67,7 +62,9 @@ public final class MainActivity extends Activity {
         label("Altronics Simulator",28,TEXT).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         label("OFFLINE PREVIEW  •  SCRIPTED REPLIES",13,MINT);
         label("Try the robot face and your phone’s voice. This app does not connect to an AI service or an ESP32.",15,DIM);
-        face=new RobotFace(this);face.setContentDescription("Robot face: idle");content.addView(face,new LinearLayout.LayoutParams(-1,dp(175)));
+        face=new RobotFace(this);
+        face.setContentDescription("Robot face: idle");
+        content.addView(face,new LinearLayout.LayoutParams(-1,dp(208)));
         badge=label("Reaction: Idle",17,MINT);
         reply=label("Choose a sample reply below.",19,TEXT);
         reply.setTextIsSelectable(true);
@@ -90,7 +87,8 @@ public final class MainActivity extends Activity {
     private void render(){
         String name=state.active().name().toLowerCase(Locale.ROOT);
         badge.setText("Reaction: "+Character.toUpperCase(name.charAt(0))+name.substring(1));
-        face.setContentDescription("Robot face: "+name);face.invalidate();
+        face.setContentDescription("Robot face: "+name);
+        face.setGesture(state.active());
     }
     private void showSample(int index){
         if(!active)return;
@@ -122,41 +120,18 @@ public final class MainActivity extends Activity {
     }
     private void stop(boolean user){
         if(reset!=null){handler.removeCallbacks(reset);reset=null;}state.stop();
-        if(tts!=null)tts.stop();if(face!=null)render();
+        if(tts!=null)tts.stop();if(face!=null){face.reset();render();}
         if(user)voiceNote.setText("Stopped. No live audio or hardware connection.");
     }
-    @Override protected void onResume(){super.onResume();active=true;}
-    @Override protected void onPause(){active=false;stop(false);super.onPause();}
+    @Override protected void onResume(){
+        super.onResume();active=true;
+        if(face!=null){face.setForeground(true);render();}
+    }
+    @Override protected void onPause(){
+        active=false;stop(false);
+        if(face!=null)face.setForeground(false);
+        super.onPause();
+    }
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
 
-    final class RobotFace extends View {
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF panel=new RectF(), mouth=new RectF();
-        RobotFace(Context c){super(c);}
-        @Override protected void onDraw(Canvas canvas){
-            super.onDraw(canvas);
-            float w=getWidth(),h=getHeight(),cx=w*.5f;
-            paint.setStyle(Paint.Style.FILL);paint.setColor(CARD);
-            panel.set(w*.15f,h*.13f,w*.85f,h*.88f);canvas.drawRoundRect(panel,dp(31),dp(31),paint);
-            int accent=switch(state.active()){
-                case HAPPY -> MINT;
-                case SAD -> 0xff80baff;
-                case THINK -> 0xffffc080;
-                default -> 0xffbacbd3;
-            };
-            paint.setColor(accent);
-            canvas.drawRoundRect(cx-dp(4),h*.06f,cx+dp(4),h*.2f,dp(4),dp(4),paint);
-            canvas.drawCircle(cx,h*.07f,dp(7),paint);
-            canvas.drawCircle(w*.39f,h*.42f,dp(8),paint);
-            canvas.drawCircle(w*.61f,state.active()==PreviewState.Gesture.THINK?h*.39f:h*.42f,dp(8),paint);
-            paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));paint.setStyle(Paint.Style.STROKE);
-            if(state.active()==PreviewState.Gesture.HAPPY){
-                mouth.set(w*.43f,h*.49f,w*.57f,h*.72f);canvas.drawArc(mouth,15,150,false,paint);
-            }else if(state.active()==PreviewState.Gesture.SAD){
-                mouth.set(w*.43f,h*.62f,w*.57f,h*.77f);canvas.drawArc(mouth,195,150,false,paint);
-            }else if(state.active()==PreviewState.Gesture.THINK){
-                paint.setStyle(Paint.Style.FILL);for(int i=-1;i<=1;i++)canvas.drawCircle(cx+i*dp(11),h*.68f,dp(3),paint);
-            }else canvas.drawLine(w*.45f,h*.67f,w*.55f,h*.67f,paint);
-        }
-    }
 }
