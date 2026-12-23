@@ -1,0 +1,22 @@
+# Altronics Free Voice Preview 0.5.0
+
+This Android preview combines the previous C3 LAN pairing and local audio fixtures with an actual HTTPS integration to OpenRouter's Free Models Router. It needs a user-created free-tier API key to make a genuine reply. No key is embedded, no credits or billing are enabled by the app, and no paid fallback is used.
+
+[Signed Android APK](Altronics-Free-Voice-Preview-0.5.0.apk) SHA-256: `f91660878af45469abf2c1a8042750dce66f5f5e184fb4c162be35f265b856ba`. v2/v3 signature, manifest, package and SDK verified. Free policy and actual Java/C++ socket host tests passed.
+
+## Phone test
+
+1. Install the separate Android preview (`com.altronics.freevoicepreview`, Android 8+/SDK 26). This does not overwrite the previous app.
+2. Open **Free AI conversation**. Optional: enable the phone microphone first. Android 12+ and an installed on-device English recognizer and offline English TTS voice are required for the hands-free mode. If unavailable, use text.
+3. Create an API key in your own [OpenRouter account](https://openrouter.ai/settings/keys) without purchasing credits. Do not put a key in chat or source code. Enter it into the masked field, then select **Verify free access**. A successful API metadata response must report an unbilled account and positive remaining free-model allowance. If validation fails, stop; do not purchase credits.
+4. Send text or start hands-free turns. Each message rechecks free-tier/quota before sending the bounded history and prompt to the HTTPS provider. Only **openrouter/free** is used, with price maxima of zero for prompt, completion, per-request and image, and no paid models, tools, search, fallback list or automatic retry. Request routing denies data-collecting providers; free availability may accordingly be limited. The app stops if returned cost metadata is missing or nonzero. [OpenRouter free router](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground), [rate limits and key metadata](https://openrouter.ai/docs/api_reference/limits), [price filters](https://openrouter.ai/docs/guides/routing/provider-selection#max-price).
+5. A verified reply is displayed then read using the handset's offline TTS when available. In hands-free mode the next mic turn starts after playback completes. This is **turn-based** automatic relistening, not simultaneous listening or spoken barge-in; tap Interrupt/Stop to stop. Text and speech history are kept only in this screen; leaving it closes the active connection and clears keys/history. A provider request already submitted may still complete remotely even if client cancellation stops playback.
+6. Optional: use the [matching C3 0.4.9 LAN firmware and guide](C3-LAN-PREVIEW.md), then enable the robot expression checkbox and enter its local IP and temporary pairing key in Free AI conversation. Only a fixed authenticated happy expression is sent after a zero-cost model reply; no prompt, assistant text, microphone audio, raw motor or credential is sent to the robot. The C3 pairing remains display-only.
+
+OpenRouter forwards submitted text to its model providers; do not send sensitive text. The free-tier limit is currently 50 free requests per UTC day for accounts below the credit-purchase threshold. Requests may fail due to provider capacity, privacy routing or quota. The app never prompts for payment. Genuine live provider reply, actual Android speech services and phone-to-board Wi-Fi have not been tested because no verified free key or physical devices were available. Software fixture tests verify request policy, not service availability, recognition quality, or billing on a live account. The older local interrupted-tone audio route is still available for separate testing.
+
+## Reproduction
+
+Build locally using `tools/build-free-voice-preview.sh` with the pinned Android SDK 35 and documented jars plus a local signing key (never publish signing credentials). Run `RELAY_JARS=/path/to/jars sh robot-display/test/run-free-chat.sh` for free-policy fixtures and `bash robot-display/test/run-c3-lan.sh` for the actual Java/C++ local TCP test. No GitHub Actions or paid model calls made.
+
+Still required: verify one zero-cost live reply with the user's own free key, verify hands-free behavior on the actual phone, physical C3 pairing and OLED/IMU, real board microphone and speaker stream, servo control/calibration and combined power validation. The preview is not the completed production robot or ChatGPT-style full-duplex voice.

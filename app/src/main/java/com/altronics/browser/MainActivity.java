@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
         panel.addView(robotFace,new LinearLayout.LayoutParams(-1,dp(148)));
         reactionLabel=label("Robot face: Idle",14,DIM);
         btn(row(),"Try face (offline)",this::sampleFace);
-        if(!VoiceBuild.ONLINE && ("com.altronics.voiceunifiedpreview".equals(getPackageName())||"com.altronics.voiceboardpreview".equals(getPackageName())||"com.altronics.c3lanpreview".equals(getPackageName()))){
+        if(!VoiceBuild.ONLINE && ("com.altronics.voiceunifiedpreview".equals(getPackageName())||"com.altronics.voiceboardpreview".equals(getPackageName())||("com.altronics.c3lanpreview".equals(getPackageName())||"com.altronics.freevoicepreview".equals(getPackageName())))){
             Button relay=btn(row(),"Try continuous voice (local)",()->{
                 if(tts!=null)tts.stop();
                 Intent callPreview=new Intent();
@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
             });
             primary(relay);
         }
-        if(!VoiceBuild.ONLINE && ("com.altronics.voiceboardpreview".equals(getPackageName())||"com.altronics.c3lanpreview".equals(getPackageName()))){
+        if(!VoiceBuild.ONLINE && ("com.altronics.voiceboardpreview".equals(getPackageName())||("com.altronics.c3lanpreview".equals(getPackageName())||"com.altronics.freevoicepreview".equals(getPackageName())))){
             btn(row(),"Try robot display (mock)",()->{
                 if(tts!=null)tts.stop();
                 Intent boardPreview=new Intent();
@@ -79,13 +79,22 @@ public class MainActivity extends Activity {
                 startActivity(boardPreview);
             });
         }
-        if(!VoiceBuild.ONLINE && "com.altronics.c3lanpreview".equals(getPackageName())){
+        if(!VoiceBuild.ONLINE && ("com.altronics.c3lanpreview".equals(getPackageName())||"com.altronics.freevoicepreview".equals(getPackageName()))){
             btn(row(),"Connect C3 robot (Wi-Fi)",()->{
                 if(tts!=null)tts.stop();
                 Intent lanPreview=new Intent();
                 lanPreview.setClassName(getPackageName(),"com.altronics.browser.C3LanActivity");
                 startActivity(lanPreview);
             });
+        }
+        if(!VoiceBuild.ONLINE && "com.altronics.freevoicepreview".equals(getPackageName())){
+            Button free=btn(row(),"Free AI conversation",()->{
+                if(tts!=null)tts.stop();
+                Intent freePreview=new Intent();
+                freePreview.setClassName(getPackageName(),"com.altronics.browser.FreeVoiceActivity");
+                startActivity(freePreview);
+            });
+            primary(free);
         }
         state=label(VoiceBuild.ONLINE
             ?"Private pilot. Activate with a tester code or listen to the local samples."
