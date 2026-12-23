@@ -13,6 +13,8 @@
 using namespace altronics;
 FaceState state;
 FacePixels pixels;
+uint8_t lastSent[1024]{};
+bool frameValid=false;
 uint8_t address=0;
 char input[64]{};
 size_t used=0;
@@ -20,14 +22,16 @@ bool overflowed=false;
 uint32_t lastFrame=0;
 bool writeI2c(uint8_t control,const uint8_t* data,size_t count) {
     Wire.beginTransmission(address);
-    Wire.write(control);
-    Wire.write(data,count);
-    return Wire.endTransmission()==0;
+    bool queued = Wire.write(control)==1;
+    queued = (Wire.write(data,count)==count) && queued;
+    return Wire.endTransmission()==0 && queued;
 }
 bool probe(uint8_t a) {
     Wire.beginTransmission(a); return Wire.endTransmission()==0;
 }
 void initPanel(){
+    address=0;
+    frameValid=false;
     if(OLED_SDA<0 || OLED_SCL<0 || OLED_SDA==OLED_SCL) {
         Serial.println("OLED disabled: configure verified SDA/SCL pins");
         return;
@@ -44,10 +48,12 @@ void initPanel(){
 void draw(uint32_t now) {
     if(!address)return;
     pixels.render(state.tick(now),now);
+    if(frameValid && memcmp(lastSent,pixels.data,sizeof(lastSent))==0)return;
     const uint8_t range[]={0x21,0,127,0x22,0,7};
     bool ok=writeI2c(0,range,sizeof(range));
     for(size_t i=0;ok && i<sizeof(pixels.data);i+=16)ok=writeI2c(0x40,pixels.data+i,16);
-    if(!ok){address=0;Serial.println("OLED transfer error; stopped");}
+    if(!ok){address=0;frameValid=false;Serial.println("OLED transfer error; stopped");}
+    else {memcpy(lastSent,pixels.data,sizeof(lastSent));frameValid=true;}
 }
 void setup(){
     Serial.begin(115200);

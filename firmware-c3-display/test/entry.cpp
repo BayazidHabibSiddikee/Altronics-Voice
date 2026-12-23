@@ -19,7 +19,8 @@ int main(){
     assert(!address && Serial.out.find("ambiguous")!=std::string::npos);
     Wire.ack3c=false;initPanel();assert(address==0x3D && Wire.sent==1);
     fakeNow=125;loop();assert(Wire.sent==66);
-    Wire.failData=true;fakeNow=250;loop();
+    fakeNow=250; loop(); assert(Wire.sent==66); // identical pixels: no bus transfer
+    Wire.failData=true; state.set(Pose::Happy,2000,375); fakeNow=375;loop();
     assert(address==0 && Serial.out.find("transfer error")!=std::string::npos);
     Wire.failData=false;Wire.ack3d=false;Wire.ack3c=true;initPanel();assert(address==0x3C);
 #endif

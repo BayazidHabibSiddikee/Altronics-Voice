@@ -29,7 +29,24 @@ each unique address, I2C failure and overlong/invalid serial input.
 
 ## Target compile verification (2026-12-23)
 
-Both the default pin-disabled C3 target and a compile-only variant with dummy GPIO definitions built using PlatformIO 6.2.0, Espressif32 6.10.0, Arduino ESP32 2.0.17 and RISC-V GCC 8.4.0. The compile-only image used 15,236 bytes static RAM (4.6%) and 261,770 bytes flash (20.0% of the configured app partition). Host regression tests passed again. Neither image was flashed. Dummy GPIO definitions are not wiring recommendations, and no firmware binary is distributed until the physical board and OLED wiring are confirmed.
+Both the default pin-disabled C3 target and a compile-only variant with dummy GPIO definitions built using PlatformIO 6.2.0, Espressif32 6.10.0, Arduino ESP32 2.0.17 and RISC-V GCC 8.4.0. The compile-only image used 15,236 bytes static RAM (4.6%) and 261,770 bytes flash (20.0% of the configured app partition). Host regression tests passed again. Neither image was flashed. Dummy GPIO definitions are not wiring recommendations. See the newer explicit reference profile below.
+
+## Selected reference: ESP32-C3 SuperMini + 0.96-inch OLED
+
+Bayazid selected the standard SuperMini and a 0.96-inch I²C display, before buying hardware. For this reference only, assume 4 MB flash, native USB, and a 3.3 V-compatible 128×64 SSD1306 module. SuperMini clones and OLED modules can differ; verify actual markings, controller, voltage and pull-ups before connecting or flashing.
+
+| OLED header | ESP32-C3 SuperMini reference |
+| --- | --- |
+| GND | GND |
+| VCC | 3V3 (only if module accepts 3.3 V) |
+| SDA | GPIO4 |
+| SCL | GPIO5 |
+
+Use header labels, not assumed header order. GPIO4/5 were deliberately chosen as general-purpose I/O instead of boot strapping GPIO2/8/9 or native USB GPIO18/19. The reference [SuperMini pinout and schematic](https://www.th3dstudio.com/wp-content/uploads/2024/05/ESP32-C3-SuperMini-datasheet.pdf) and [Espressif GPIO documentation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-reference/peripherals/gpio.html) support the design choice; they do not identify an unpurchased board. Power the isolated verified board via USB only, no actuators or audio peripherals connected.
+
+Build from source with `pio run -e c3_supermini_oled096`. The profile uses 4 MB, DIO, 40 MHz flash and native USB CDC. The prior pin-disabled `c3_display_bench` target remains available. The [reference build archive](preview/Altronics-C3-OLED096-reference.zip) contains the compiled image and matching bootloader/partition artifacts, hashes and manifest. It is a compile-verified reference, not a physical release. Prefer PlatformIO source upload once the actual hardware is verified; do not flash blindly or use any dummy GPIO test configuration.
+
+On 2026-12-23, both current targets compiled successfully. The reference target uses 16,260 bytes static RAM (5.0%) and 261,890 bytes flash (20.0% of app partition). The host regression suite passed, including skipping byte-identical framebuffer transfers and handling I²C faults. The reference app image checksum and validation hash were checked with esptool; the archive SHA-256 is `30ea5ff3768d13857ada4dca47f05f914bae7db99df2948ec62c275f83d6e455`. No physical hardware or phone-to-board network test was run.
 
 ## Board bring-up (not yet performed)
 
@@ -41,9 +58,7 @@ before any connection or upload. Disconnect all actuators and audio hardware
 from the board for this bench. Do not flash the stock CupCake firmware for
 this test: that firmware initializes its servos on boot.
 
-After verifying electrical details, pass explicit OLED_SDA and OLED_SCL
-GPIO numbers in platformio.ini. Defaults intentionally do not drive an I2C
-bus. Build with `pio run` in this directory. The generic C3 target compiled successfully; actual board-specific build and flash verification remain required. No hardcoded board pin assumptions or secrets
+After verifying electrical details, use the reference profile only if the hardware matches, or configure the verified OLED_SDA and OLED_SCL GPIO numbers in platformio.ini. The generic pin-disabled target intentionally does not drive an I2C bus. Build with `pio run -e c3_supermini_oled096` in this directory for matching reference hardware, or `pio run -e c3_display_bench` for the pin-disabled compile. The generic C3 target compiled successfully; actual board-specific build and flash verification remain required. No hardcoded board pin assumptions or secrets
 are included. Run the physical test only after a compatible image is verified.
 
 ### Serial first, display second
@@ -64,7 +79,7 @@ are separate milestones. No model calls are made by this firmware.
 
 ### Future shared-bus and audio testing
 
-The current display loop sends 64 short data transfers for a 1,024-byte framebuffer at 100 kHz, so wire time alone is roughly 104 ms per full frame before software overhead (not a measured latency). Before adding a shared sensor or audio workload, measure actual frame timing and bus occupancy; skip unchanged frames or update changed pages where possible. A successful memory-size check does not verify combined workload latency.
+The current display loop sends 64 short data transfers for a 1,024-byte framebuffer at 100 kHz, so wire time alone is roughly 104 ms per full frame before software overhead (not a measured latency). The current revision skips byte-identical frames; before adding a shared sensor or audio workload, measure actual frame timing and bus occupancy and consider updating changed pages where possible. A successful memory-size check does not verify combined workload latency.
 
 References: [Arduino ESP32 Wire API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/i2c.html),
 [PlatformIO Espressif32 platform](https://docs.platformio.org/page/platforms/espressif32.html).

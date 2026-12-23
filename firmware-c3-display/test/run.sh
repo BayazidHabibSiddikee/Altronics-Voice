@@ -9,5 +9,5 @@ flags=(-std=c++11 -Wall -Wextra -Werror -fsanitize=undefined)
 "$tmp/host"
 "$cxx" "${flags[@]}" -Itest/stubs -DEXPECT_DISABLED test/entry.cpp -o "$tmp/disabled"
 "$tmp/disabled"
-"$cxx" "${flags[@]}" -Itest/stubs -DOLED_SDA=1 -DOLED_SCL=2 test/entry.cpp -o "$tmp/panel"
+"$cxx" "${flags[@]}" -Itest/stubs -DOLED_SDA=4 -DOLED_SCL=5 test/entry.cpp -o "$tmp/panel"
 "$tmp/panel"
