@@ -2,6 +2,9 @@
 #include <Wire.h>
 #include "face_state.h"
 #include "face_pixels.h"
+#ifdef ALTRONICS_SENSOR_DRYRUN
+#include "imu6050.h"
+#endif
 
 // Deliberately no defaults for unknown SuperMini clone wiring.
 #ifndef OLED_SDA
@@ -20,6 +23,13 @@ char input[64]{};
 size_t used=0;
 bool overflowed=false;
 uint32_t lastFrame=0;
+#ifdef ALTRONICS_SENSOR_DRYRUN
+bool busReady=false;
+Imu6050 imu;
+MotionDryRun dryRun;
+uint32_t lastSample=0,lastReport=0,lastVirtual=0;
+bool wasActive=false;
+#endif
 bool writeI2c(uint8_t control,const uint8_t* data,size_t count) {
     Wire.beginTransmission(address);
     bool queued = Wire.write(control)==1;
@@ -38,6 +48,9 @@ void initPanel(){
     }
     if(!Wire.begin(OLED_SDA,OLED_SCL,100000)){Serial.println("OLED I2C init failed");return;}
     Wire.setTimeOut(20);
+#ifdef ALTRONICS_SENSOR_DRYRUN
+    busReady=true;
+#endif
     bool a=probe(0x3C),b=probe(0x3D);
     if(a==b){Serial.println(a?"OLED ambiguous: both addresses ACK":"OLED not detected at 0x3C or 0x3D");return;}
     address=a?0x3C:0x3D;
@@ -59,10 +72,34 @@ void setup(){
     Serial.begin(115200);
     Serial.println("Altronics C3 display-only bench; no motion/network/audio");
     initPanel();
+#ifdef ALTRONICS_SENSOR_DRYRUN
+    if(busReady && imu.begin(millis())) Serial.printf("MPU6050 at 0x%02X; raw telemetry only\n",imu.address());
+    else Serial.println("MPU6050 missing, mismatched or ambiguous; virtual moves disabled");
+    Serial.println("Joints are simulated; no servo GPIO/PWM initialized");
+#endif
 }
 void loop(){
     uint32_t now=millis();
     state.tick(now);
+#ifdef ALTRONICS_SENSOR_DRYRUN
+    if(uint32_t(now-lastSample)>=100){
+        lastSample=now;
+        ImuSample value;
+        bool ok=imu.sample(now,value);
+        dryRun.sensor(ok,now);
+        if(uint32_t(now-lastReport)>=1000){
+            lastReport=now;
+            if(ok) Serial.printf("imu raw a=%d,%d,%d g=%d,%d,%d\n",value.ax,value.ay,value.az,value.gx,value.gy,value.gz);
+            else Serial.println("imu unavailable; simulation stopped");
+        }
+    }
+    VirtualJoints joints=dryRun.tick(now);
+    if((dryRun.active() && uint32_t(now-lastVirtual)>=100) || (!dryRun.active() && wasActive)){
+        lastVirtual=now;
+        Serial.printf("virtual only leg=%d,%d arm=%d,%d\n",joints.leftLeg,joints.rightLeg,joints.leftArm,joints.rightArm);
+    }
+    wasActive=dryRun.active();
+#endif
     for (int budget=0;budget<64 && Serial.available();budget++) {
         int c=Serial.read();
         if(c=='\n'){
@@ -70,7 +107,16 @@ void loop(){
             Pose p;uint32_t duration;
             if(!overflowed && parseCommand(input,p,duration) && state.set(p,duration,now))
                 Serial.printf("accepted %s %lu ms; OLED 0x%02X (not render ACK)\n",name(p),(unsigned long)duration,address);
+#ifdef ALTRONICS_SENSOR_DRYRUN
+            else {
+                Demo demo;
+                if(!overflowed && parseDemo(input,demo) && dryRun.start(demo,now))
+                    Serial.println("virtual demo accepted; no PWM");
+                else Serial.println("rejected");
+            }
+#else
             else Serial.println("rejected");
+#endif
             used=0;overflowed=false;
         } else if(c!='\r') {
             if(c<32 || c>126 || used>=sizeof(input)-1)overflowed=true;
