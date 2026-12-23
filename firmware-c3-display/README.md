@@ -46,6 +46,10 @@ GPIO numbers in platformio.ini. Defaults intentionally do not drive an I2C
 bus. Build with `pio run` in this directory. The generic C3 target compiled successfully; actual board-specific build and flash verification remain required. No hardcoded board pin assumptions or secrets
 are included. Run the physical test only after a compatible image is verified.
 
+### Serial first, display second
+
+Before attaching the display, verify the isolated board's USB connection and console. The current build uses native USB CDC (`ARDUINO_USB_CDC_ON_BOOT=1`), while the reference DevKitM-1 uses a USB-to-UART bridge. The selected SuperMini must be checked independently. A successful upload and silent monitor can mean a serial-route mismatch, not a failed OLED. If unclear, compare `pio device list` before and after plugging in the board using a data cable, and identify the interface from the board documentation and enumerated device. Select the matching console profile before flashing; USB-C by itself does not identify the interface. See [Espressif board reference](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html) and [USB CDC behavior](https://docs.espressif.com/projects/arduino-esp32/en/latest/guides/tools_menu.html#usb-cdc-on-boot). Confirm the startup banner and reject invalid input with no peripherals connected before checking OLED wiring.
+
 Serial terminal: 115200 baud, newline terminated.
 - `face neutral 0`
 - `face happy 2000`, repeat after one second; happy must persist a further two seconds.
@@ -57,6 +61,10 @@ An accepted message or I2C ACK is **not** evidence that an OLED rendered.
 Observe the physical display, and note controller/address or any error log.
 Phone-based voice and the next authenticated local phone-to-board transport
 are separate milestones. No model calls are made by this firmware.
+
+### Future shared-bus and audio testing
+
+The current display loop sends 64 short data transfers for a 1,024-byte framebuffer at 100 kHz, so wire time alone is roughly 104 ms per full frame before software overhead (not a measured latency). Before adding a shared sensor or audio workload, measure actual frame timing and bus occupancy; skip unchanged frames or update changed pages where possible. A successful memory-size check does not verify combined workload latency.
 
 References: [Arduino ESP32 Wire API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/i2c.html),
 [PlatformIO Espressif32 platform](https://docs.platformio.org/page/platforms/espressif32.html).
