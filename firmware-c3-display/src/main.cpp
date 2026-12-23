@@ -5,6 +5,9 @@
 #ifdef ALTRONICS_SENSOR_DRYRUN
 #include "imu6050.h"
 #endif
+#ifdef ALTRONICS_LAN
+#include "lan_bridge.h"
+#endif
 
 // Deliberately no defaults for unknown SuperMini clone wiring.
 #ifndef OLED_SDA
@@ -19,7 +22,12 @@ FacePixels pixels;
 uint8_t lastSent[1024]{};
 bool frameValid=false;
 uint8_t address=0;
+#ifdef ALTRONICS_LAN
+LanBridge lan;
+char input[112]{};
+#else
 char input[64]{};
+#endif
 size_t used=0;
 bool overflowed=false;
 uint32_t lastFrame=0;
@@ -100,6 +108,9 @@ void loop(){
     }
     wasActive=dryRun.active();
 #endif
+#ifdef ALTRONICS_LAN
+    lan.tick(now,state,address!=0);
+#endif
     for (int budget=0;budget<64 && Serial.available();budget++) {
         int c=Serial.read();
         if(c=='\n'){
@@ -107,6 +118,9 @@ void loop(){
             Pose p;uint32_t duration;
             if(!overflowed && parseCommand(input,p,duration) && state.set(p,duration,now))
                 Serial.printf("accepted %s %lu ms; OLED 0x%02X (not render ACK)\n",name(p),(unsigned long)duration,address);
+#ifdef ALTRONICS_LAN
+            else if(!overflowed && lan.command(input,now)) {}
+#endif
 #ifdef ALTRONICS_SENSOR_DRYRUN
             else {
                 Demo demo;
@@ -117,7 +131,7 @@ void loop(){
 #else
             else Serial.println("rejected");
 #endif
-            used=0;overflowed=false;
+            memset(input,0,sizeof(input));used=0;overflowed=false;
         } else if(c!='\r') {
             if(c<32 || c>126 || used>=sizeof(input)-1)overflowed=true;
             else if(!overflowed)input[used++]=char(c);

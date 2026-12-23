@@ -10,7 +10,7 @@ class Imu6050 {
         Wire.beginTransmission(addr);
         bool queued=Wire.write(reg)==1;
         if(Wire.endTransmission(false)!=0||!queued)return false;
-        if(Wire.requestFrom(addr,uint8_t(N),true)!=N){while(Wire.available())Wire.read();return false;}
+        if(Wire.requestFrom(addr,uint8_t(N),uint8_t(1))!=N){while(Wire.available())Wire.read();return false;}
         for(size_t i=0;i<N;i++){
             int v=Wire.read();
             if(v<0)return false;
