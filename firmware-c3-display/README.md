@@ -27,6 +27,10 @@ They cover normal expiry, repeats, overlaps, latch, timer wrap, invalid input,
 four different buffers and blink, no configured pins, no OLED, both addresses,
 each unique address, I2C failure and overlong/invalid serial input.
 
+## Target compile verification (2026-12-23)
+
+Both the default pin-disabled C3 target and a compile-only variant with dummy GPIO definitions built using PlatformIO 6.2.0, Espressif32 6.10.0, Arduino ESP32 2.0.17 and RISC-V GCC 8.4.0. The compile-only image used 15,236 bytes static RAM (4.6%) and 261,770 bytes flash (20.0% of the configured app partition). Host regression tests passed again. Neither image was flashed. Dummy GPIO definitions are not wiring recommendations, and no firmware binary is distributed until the physical board and OLED wiring are confirmed.
+
 ## Board bring-up (not yet performed)
 
 The PlatformIO config pins Espressif32 6.10.0 and uses the generic ESP32-C3
@@ -39,8 +43,7 @@ this test: that firmware initializes its servos on boot.
 
 After verifying electrical details, pass explicit OLED_SDA and OLED_SCL
 GPIO numbers in platformio.ini. Defaults intentionally do not drive an I2C
-bus. Build with `pio run` in this directory; actual target build/flash
-verification is still required. No hardcoded board pin assumptions or secrets
+bus. Build with `pio run` in this directory. The generic C3 target compiled successfully; actual board-specific build and flash verification remain required. No hardcoded board pin assumptions or secrets
 are included. Run the physical test only after a compatible image is verified.
 
 Serial terminal: 115200 baud, newline terminated.
